@@ -1,8 +1,10 @@
-Xius Marks Bar v1.4.2
+Xius Marks Bar v1.4.3
 
-Release 1.4.2: Restore TargetFrame right-click UnitPopup without breaking the mark wheel.
+Release 1.4.3: Full Lua 5.1 / Forever 16001 safety + performance pass.
 
-Compared to 1.4.1:
-- Removed HookScript on TargetFrame (it tainted the Forever/Retail unit dropdown).
-- Left double-click uses GLOBAL_MOUSE_DOWN / IsMouseButtonDown monitoring instead.
-- Right-click Whisper, Inspect, Trade, Set Focus, and Raid Target Icon work again.
+Compared to 1.4.2:
+- ns.Data / ns.State / ns.Fn / ns.UI packing; file-scope locals stay well under 140.
+- Hook re-entrancy guards; TargetFrame still never HookScript'd.
+- OnUpdate fallback throttled to 0.05s; mark/nameplate events unregister when unused.
+- TOC: Interface 16001 Forever, OptionalDeps XiusCore, Icons\Ability_Hunter_MarkedForDeath.
+- Init no longer stalls on barFailed / nil CF callbacks; host shows only after buttons are ready.

@@ -35,15 +35,45 @@ end
 
 XMB.ADDON = ADDON
 XMB.TITLE = "Xius Marks Bar"
-XMB.VERSION = "1.4.2"
+XMB.VERSION = "1.4.3"
 XMB.DB_VERSION = 1
 
+-- Lua 5.1 packing tables (shared across files; keep file-scope locals well under 140).
+ns.Data = ns.Data or {}
+ns.State = ns.State or {}
+ns.Fn = ns.Fn or {}
+ns.UI = ns.UI or {}
+
+-- Lazy XiusCore services (SecretValue / CombatGate). Dormant until first use.
+function XMB:SecretSvc()
+    local state = ns.State
+    if state.secrets == nil and _G.XiusCore and _G.XiusCore.UseService then
+        state.secrets = _G.XiusCore:UseService("SecretValue") or false
+    end
+    if state.secrets then
+        return state.secrets
+    end
+end
+
+function XMB:CombatGate()
+    local state = ns.State
+    if state.combat == nil and _G.XiusCore and _G.XiusCore.UseService then
+        state.combat = _G.XiusCore:UseService("CombatGate") or false
+    end
+    if state.combat then
+        return state.combat
+    end
+end
+
 local function IsSecret(value)
+    local svc = XMB:SecretSvc()
+    if svc then
+        return svc:IsSecret(value)
+    end
+    -- Fallback if an older XiusCore has no SecretValue service yet.
     if value == nil then
         return false
     end
-    -- Forever can throw from secret APIs; treat failure as secret so mark
-    -- index / combat checks never do arithmetic on restricted values.
     if type(issecretvalue) == "function" then
         local ok, secret = pcall(issecretvalue, value)
         if not ok or secret == true then
@@ -67,6 +97,10 @@ local function IsFiniteNumber(value)
 end
 
 function XMB:CombatLocked()
+    local gate = self:CombatGate()
+    if gate and gate.InCombat then
+        return gate:InCombat()
+    end
     if type(InCombatLockdown) ~= "function" then
         return false
     end
@@ -77,19 +111,38 @@ function XMB:CombatLocked()
     return locked == true
 end
 
+-- Queue out-of-combat UI work on Core's single PLAYER_REGEN_ENABLED listener.
+function XMB:DeferCombat(key, fn)
+    if type(fn) ~= "function" then
+        return false
+    end
+    local gate = self:CombatGate()
+    if gate and gate.Defer then
+        return gate:Defer(key, fn)
+    end
+    if self:CombatLocked() then
+        return false
+    end
+    pcall(fn)
+    return true
+end
+
 XMB.IsSecret = IsSecret
 XMB.IsFiniteNumber = IsFiniteNumber
 
-XMB.MARK_TEXTURES = {}
-XMB.TARGET_MARK_KEYS = {}
-XMB.WORLD_MARK_KEYS = {}
+ns.Data.MARK_TEXTURES = ns.Data.MARK_TEXTURES or {}
+ns.Data.TARGET_MARK_KEYS = ns.Data.TARGET_MARK_KEYS or {}
+ns.Data.WORLD_MARK_KEYS = ns.Data.WORLD_MARK_KEYS or {}
+XMB.MARK_TEXTURES = ns.Data.MARK_TEXTURES
+XMB.TARGET_MARK_KEYS = ns.Data.TARGET_MARK_KEYS
+XMB.WORLD_MARK_KEYS = ns.Data.WORLD_MARK_KEYS
 for i = 1, 8 do
     XMB.MARK_TEXTURES[i] = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_" .. i
     XMB.TARGET_MARK_KEYS[i] = "showTargetMark" .. i
     XMB.WORLD_MARK_KEYS[i] = "showWorldMark" .. i
 end
 
-XMB.MARK_NAMES = {
+ns.Data.MARK_NAMES = {
     "Star",
     "Circle",
     "Diamond",
@@ -99,9 +152,11 @@ XMB.MARK_NAMES = {
     "Cross",
     "Skull",
 }
+XMB.MARK_NAMES = ns.Data.MARK_NAMES
 
-XMB.WORLD_ICON = { 6, 4, 3, 7, 1, 2, 5, 8 }
-XMB.WORLD_NAMES = {
+ns.Data.WORLD_ICON = { 6, 4, 3, 7, 1, 2, 5, 8 }
+XMB.WORLD_ICON = ns.Data.WORLD_ICON
+ns.Data.WORLD_NAMES = {
     "Blue Square",
     "Green Triangle",
     "Purple Diamond",
@@ -111,8 +166,9 @@ XMB.WORLD_NAMES = {
     "Silver Moon",
     "White Skull",
 }
+XMB.WORLD_NAMES = ns.Data.WORLD_NAMES
 
-BINDING_HEADER_XIUSMARKSBAR = "Xius Marks Bar"
+_G.BINDING_HEADER_XIUSMARKSBAR = "Xius Marks Bar"
 _G["BINDING_NAME_CLICK XiusMB_FlywheelToggle:LeftButton"] = "Open target mark wheel"
 _G["BINDING_NAME_CLICK XiusMB_FlywheelWorldToggle:LeftButton"] = "Open world marker wheel"
 for i = 1, 8 do
@@ -379,7 +435,7 @@ function XMB:UnlockFrames()
 end
 
 function XMB:OpenOptions(subTab)
-    if InCombatLockdown and XMB:CombatLocked() then
+    if self:CombatLocked() then
         self:Print("Leave combat to open options.")
         return
     end
@@ -416,13 +472,13 @@ function XMB:HandleSlash(msg)
             val = val / 100
         end
         if not val or not IsFiniteNumber(val) or val < 0.6 or val > 1.6 then
-            self:Print("Usage: /xmb scale 60-160 (or 0.6-1.6)")
+            self:Print("Usage: /xmark scale 60-160 (or 0.6-1.6)")
             return
         end
         self:SetDBValue("scale", val)
         self:Print(format("Scale set to %d%%.", floor(val * 100 + 0.5)))
     elseif cmd == "help" then
-        self:Print("Commands: /xmb, /xmb reset, /xmb lock, /xmb unlock, /xmb scale 60-160, /xmb collapse")
+        self:Print("Commands: /xmark, /xmark reset, /xmark lock, /xmark unlock, /xmark scale 60-160, /xmark collapse")
     else
         self:OpenOptions()
     end
@@ -435,7 +491,9 @@ do
     end
 end
 
-SLASH_XIUSMARKSBAR1 = "/xmb"
-SlashCmdList.XIUSMARKSBAR = function(msg)
+_G.SLASH_XIUSMARKSBAR1 = "/xmark"
+-- Legacy alias stays bound silently so old macros keep working.
+_G.SLASH_XIUSMARKSBAR2 = "/xmb"
+_G.SlashCmdList.XIUSMARKSBAR = function(msg)
     XMB:HandleSlash(msg)
 end

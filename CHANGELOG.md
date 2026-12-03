@@ -2,6 +2,19 @@
 
 All notable changes to Xius Marks Bar are documented in this file.
 
+## 1.4.3
+
+### Fixed
+- Nil `CF` / `FW` callbacks after namespace packing no longer abort bar create (empty backdrop) or `C_Timer.After` / `hooksecurefunc` Usage errors.
+- Host stays hidden until mark buttons are armed; `barFailed` no longer permanently stalls retries.
+- Forever `16001` secret / nil raid-target indices are ignored before highlight math.
+
+### Changed
+- Shared state lives under `ns.Data` / `ns.State` / `ns.Fn` / `ns.UI` (plus `_CF` / `_FW`); every file stays under 140 file-scope locals.
+- Hook paths use re-entrancy guards; TargetFrame remains unhooked (global mouse only).
+- Target-frame OnUpdate fallback is throttled to 0.05s; `PLAYER_TARGET_CHANGED` / `RAID_TARGET_UPDATE` / `NAME_PLATE_UNIT_ADDED` unregister when those features are idle.
+- Forever TOC is `## Interface: 16001`; both TOCs use `## OptionalDeps: XiusCore` and `Interface\Icons\Ability_Hunter_MarkedForDeath`.
+
 ## 1.4.2
 
 ### Fixed

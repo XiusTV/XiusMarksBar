@@ -308,7 +308,7 @@ Lib:RegisterModule({
     menuTitle = "Marks Bar",
     group = "HUD & Combat",
     order = 30,
-    slashCommands = { "/xmb" },
+    slashCommands = { "/xmark", "/xmb" },
     hidePageTitle = true,
     activeSubTab = "general",
     subTabs = SUB_TABS,
