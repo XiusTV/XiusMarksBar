@@ -2,6 +2,20 @@
 
 All notable changes to Xius Marks Bar are documented in this file.
 
+## 1.4.5
+
+### Fixed
+- World marker Clear now uses `/cwm all` (Forever ignores `/cwm 0`), so dungeon/party flares clear correctly.
+- World markers place at the cursor via `/wm [@cursor] N`.
+- Bar and drawer actions no longer call protected APIs from addon Lua (`DoCountdown`, `SetRaidTarget`, `PlaceRaidMarker`); they use pre-armed secure macros (`/countdown`, `/tm`, `/wm`, `/readycheck`, `/rolecheck`).
+- Flywheels open at the cursor under non-1.0 UI scale (anchor in `UIParent` space, not raw `WorldFrame` size).
+- Saved bar position no longer wiped on load by a false "off screen" check against unscaled `UIParent` size.
+
+### Added
+- Separate secure flywheels (`XiusMB_UnitFlywheel` / `XiusMB_WorldFlywheel`) open and mark in combat via restricted `Execute` / `WrapScript`.
+- Default flywheel trigger is **Shift + Double Left-Click** (single Shift+click no longer opens the wheel).
+- Raid Marks and World Flags drawers toggle in combat (plain target drawer + secure world drawer handlers).
+
 ## 1.4.3
 
 ### Fixed

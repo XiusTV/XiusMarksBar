@@ -1,19 +1,17 @@
-# World of Warcraft Forever
 ## Interface: 16001
-## Title: |cffd4a85aXius|r |cffffe066Marks Bar|r
-## Notes: Compact raid marking bar for World of Warcraft Forever. Click the flag or the star to expand. Type /xmark
+## Title: |cffFFD100Xius|r Marks Bar
+## Notes: Compact raid marking bar for World of Warcraft Forever. Click the flag or the star to expand. Type /xmarks
 ## Author: Xius
-## Version: 1.4.4
+## Version: 1.4.5
 ## IconTexture: Interface\Icons\Ability_Hunter_MarkedForDeath
 ## LoadSavedVariablesFirst: 1
 ## SavedVariables: XiusMarksBarDB
 ## X-Curse-Project-ID: 1740229
 ## X-Website: https://github.com/XiusTV/XiusMarksBar
-## Category: User Interface
 ## Group: XiusCore
-## AllowLoadGameType: forever, camelot
-## OptionalDeps: XiusCore
+## Dependencies: XiusCore
 ## X-Part-Of: XiusCore
+## AllowLoadGameType: forever, camelot
 
 Config.lua
 Core.lua

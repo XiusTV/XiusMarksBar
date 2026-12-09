@@ -18,24 +18,11 @@ local lower = string.lower
 local format = string.format
 local match = string.match
 
-local coreLoaded = (_G.XiusCore and _G.XiusCore.isCore)
-    or _G.XiusCoreSettingsLib
-if not coreLoaded and type(C_AddOns) == "table" and type(C_AddOns.IsAddOnLoaded) == "function" then
-    local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, "XiusCore")
-    coreLoaded = ok and loaded
-end
-if not coreLoaded and type(IsAddOnLoaded) == "function" then
-    local ok, loaded = pcall(IsAddOnLoaded, "XiusCore")
-    coreLoaded = ok and loaded
-end
-if not coreLoaded then
-    XMB.disabled = true
-    return
-end
-
+-- The TOC lists XiusCore as a hard dependency; every XiusCore call below is optional-guarded,
+-- so the bar never disables itself silently.
 XMB.ADDON = ADDON
 XMB.TITLE = "Xius Marks Bar"
-XMB.VERSION = "1.4.3"
+XMB.VERSION = "1.4.5"
 XMB.DB_VERSION = 1
 
 -- Lua 5.1 packing tables (shared across files; keep file-scope locals well under 140).
@@ -44,7 +31,7 @@ ns.State = ns.State or {}
 ns.Fn = ns.Fn or {}
 ns.UI = ns.UI or {}
 
--- Lazy XiusCore services (SecretValue / CombatGate). Dormant until first use.
+-- Lazy XiusCore SecretValue service. Dormant until first use.
 function XMB:SecretSvc()
     local state = ns.State
     if state.secrets == nil and _G.XiusCore and _G.XiusCore.UseService then
@@ -55,28 +42,24 @@ function XMB:SecretSvc()
     end
 end
 
-function XMB:CombatGate()
-    local state = ns.State
-    if state.combat == nil and _G.XiusCore and _G.XiusCore.UseService then
-        state.combat = _G.XiusCore:UseService("CombatGate") or false
-    end
-    if state.combat then
-        return state.combat
-    end
-end
-
 local function IsSecret(value)
+    if value == nil then
+        return false
+    end
     local svc = XMB:SecretSvc()
     if svc then
         return svc:IsSecret(value)
     end
     -- Fallback if an older XiusCore has no SecretValue service yet.
-    if value == nil then
-        return false
-    end
     if type(issecretvalue) == "function" then
         local ok, secret = pcall(issecretvalue, value)
         if not ok or secret == true then
+            return true
+        end
+    end
+    if type(issecrettable) == "function" then
+        local ok, secret = pcall(issecrettable, value)
+        if ok and secret == true then
             return true
         end
     end
@@ -96,34 +79,70 @@ local function IsFiniteNumber(value)
     return value == value and value > -huge and value < huge
 end
 
+-- True only while WoW's combat lockdown is explicitly active (the one state in which the
+-- client refuses secure attribute/show/move calls). No unit-combat or hidden-value flags.
 function XMB:CombatLocked()
-    local gate = self:CombatGate()
-    if gate and gate.InCombat then
-        return gate:InCombat()
-    end
     if type(InCombatLockdown) ~= "function" then
         return false
     end
     local ok, locked = pcall(InCombatLockdown)
-    if not ok or IsSecret(locked) then
-        return true
-    end
-    return locked == true
+    return ok and locked == true
 end
 
--- Queue out-of-combat UI work on Core's single PLAYER_REGEN_ENABLED listener.
+ns.State.combatQueue = ns.State.combatQueue or { order = {}, fns = {}, seq = 0 }
+
+function XMB:RunCombatQueue()
+    local q = ns.State.combatQueue
+    if self:CombatLocked() then
+        return
+    end
+    if q.frame then
+        q.frame:UnregisterEvent("PLAYER_REGEN_ENABLED")
+    end
+    local order, fns = q.order, q.fns
+    q.order, q.fns = {}, {}
+    for i = 1, #order do
+        local fn = fns[order[i]]
+        if type(fn) == "function" then
+            local ok, err = pcall(fn)
+            if not ok then
+                self:Print("After-combat update failed: " .. tostring(err))
+            end
+        end
+    end
+end
+
+-- Runs fn now when out of lockdown; otherwise once on PLAYER_REGEN_ENABLED (keyed, coalesced).
+-- The regen event is registered only while work is queued, so idle cost is zero.
 function XMB:DeferCombat(key, fn)
     if type(fn) ~= "function" then
         return false
     end
-    local gate = self:CombatGate()
-    if gate and gate.Defer then
-        return gate:Defer(key, fn)
+    if not self:CombatLocked() then
+        local ok, err = pcall(fn)
+        if not ok then
+            self:Print("Update failed: " .. tostring(err))
+        end
+        return true
     end
-    if self:CombatLocked() then
-        return false
+    local q = ns.State.combatQueue
+    if key == nil then
+        q.seq = q.seq + 1
+        key = q.seq
     end
-    pcall(fn)
+    if q.fns[key] == nil then
+        q.order[#q.order + 1] = key
+    end
+    q.fns[key] = fn
+    if not q.frame and type(CreateFrame) == "function" then
+        q.frame = CreateFrame("Frame")
+        q.frame:SetScript("OnEvent", function()
+            XMB:RunCombatQueue()
+        end)
+    end
+    if q.frame then
+        q.frame:RegisterEvent("PLAYER_REGEN_ENABLED")
+    end
     return true
 end
 
@@ -168,17 +187,26 @@ ns.Data.WORLD_NAMES = {
 }
 XMB.WORLD_NAMES = ns.Data.WORLD_NAMES
 
+local function RaidIconMarkup(index)
+    local col = (index - 1) % 4
+    local row = floor((index - 1) / 4)
+    local x1 = col * 64
+    local y1 = row * 64
+    return format("|TInterface\\TargetingFrame\\UI-RaidTargetingIcons:14:14:0:0:256:256:%d:%d:%d:%d|t ", x1, x1 + 64, y1, y1 + 64)
+end
+XMB.RaidIconMarkup = RaidIconMarkup
+
 _G.BINDING_HEADER_XIUSMARKSBAR = "Xius Marks Bar"
 _G["BINDING_NAME_CLICK XiusMB_FlywheelToggle:LeftButton"] = "Open target mark wheel"
 _G["BINDING_NAME_CLICK XiusMB_FlywheelWorldToggle:LeftButton"] = "Open world marker wheel"
 for i = 1, 8 do
-    local icon = "|T" .. XMB.MARK_TEXTURES[i] .. ":14:14:0:0|t "
+    local icon = RaidIconMarkup(i)
     _G["BINDING_NAME_CLICK XiusMB_Key_TM" .. i .. ":LeftButton"] = icon .. "Mark Target: " .. XMB.MARK_NAMES[i]
 end
 _G["BINDING_NAME_CLICK XiusMB_Key_TClear:LeftButton"] =
     "|TInterface\\Buttons\\UI-GroupLoot-Pass-Up:14:14:0:0|t Clear Target Mark"
 for i = 1, 8 do
-    local icon = "|T" .. XMB.MARK_TEXTURES[XMB.WORLD_ICON[i]] .. ":14:14:0:0|t "
+    local icon = RaidIconMarkup(XMB.WORLD_ICON[i])
     _G["BINDING_NAME_CLICK XiusMB_Key_WM" .. i .. ":LeftButton"] = icon .. "World Marker: " .. XMB.WORLD_NAMES[i]
 end
 _G["BINDING_NAME_CLICK XiusMB_Key_WClear:LeftButton"] =
@@ -221,7 +249,8 @@ XMB.defaults = {
     showWorld = false,
     flywheelUnits = true,
     flywheelWorld = true,
-    flywheelModifier = "NONE",
+    -- Shift + Double Left-Click; secure wheels open at the cursor in combat too.
+    flywheelModifier = "SHIFT_DOUBLE",
     growthDirection = "AUTO",
     scale = 1,
 }
@@ -264,8 +293,23 @@ local function AdoptCoreDB()
     if saved == profile then
         return
     end
-    -- The addon's own file is the bar the player has been using.
-    -- Core's copy was taken before that file loaded, so keep the live table.
+    -- If XiusMarksBarDB loaded empty without a position while XiusUIDB.marks holds one, preserve it.
+    local savedHasPos = IsFiniteNumber(saved.headerLeft) or type(saved.pos) == "table"
+    local profHasPos = IsFiniteNumber(profile.headerLeft) or type(profile.pos) == "table"
+    if not savedHasPos and profHasPos then
+        saved.headerLeft = profile.headerLeft
+        saved.headerBottom = profile.headerBottom
+        saved.headerTop = profile.headerTop
+        if type(profile.pos) == "table" then
+            saved.pos = {
+                point = profile.pos.point,
+                relativePoint = profile.pos.relativePoint,
+                x = profile.pos.x,
+                y = profile.pos.y,
+            }
+        end
+    end
+    -- Keep the live bar table unified across XiusUIDB.marks and XiusMarksBarDB.
     XiusUIDB.marks = saved
     XiusMarksBarDB = saved
 end
@@ -295,8 +339,19 @@ local function SanitizeDB(db, defaults, hadVisibility, wasGrouped, oldCountdown,
     if db.growthDirection ~= "UP" and db.growthDirection ~= "DOWN" then
         db.growthDirection = "AUTO"
     end
-    if db.flywheelModifier ~= "SHIFT" and db.flywheelModifier ~= "ALT" and db.flywheelModifier ~= "CTRL" then
-        db.flywheelModifier = "NONE"
+    -- Legacy single-click modifiers become double-click equivalents. Default is Shift + Double Left-Click.
+    if db.flywheelModifier == "SHIFT" then
+        db.flywheelModifier = "SHIFT_DOUBLE"
+    elseif db.flywheelModifier == "ALT" then
+        db.flywheelModifier = "ALT_DOUBLE"
+    elseif db.flywheelModifier == "CTRL" then
+        db.flywheelModifier = "CTRL_DOUBLE"
+    end
+    if db.flywheelModifier ~= "NONE"
+        and db.flywheelModifier ~= "SHIFT_DOUBLE"
+        and db.flywheelModifier ~= "ALT_DOUBLE"
+        and db.flywheelModifier ~= "CTRL_DOUBLE" then
+        db.flywheelModifier = "SHIFT_DOUBLE"
     end
     if not IsFiniteNumber(db.scale) then
         db.scale = 1
@@ -309,6 +364,16 @@ local function SanitizeDB(db, defaults, hadVisibility, wasGrouped, oldCountdown,
         db.headerLeft = nil
         db.headerBottom = nil
         db.headerTop = nil
+    end
+    if type(db.pos) == "table" then
+        local pt, rpt, px, py = db.pos.point, db.pos.relativePoint, db.pos.x, db.pos.y
+        if type(pt) ~= "string" or IsSecret(pt) or not IsFiniteNumber(px) or not IsFiniteNumber(py) then
+            db.pos = nil
+        elseif type(rpt) ~= "string" or IsSecret(rpt) then
+            db.pos.relativePoint = pt
+        end
+    else
+        db.pos = nil
     end
     db.dbVersion = XMB.DB_VERSION
 end
@@ -360,7 +425,7 @@ end
 
 function XMB:Print(msg)
     if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
-        DEFAULT_CHAT_FRAME:AddMessage("|cffe6c866Xius Marks Bar|r: " .. tostring(msg))
+        DEFAULT_CHAT_FRAME:AddMessage("|cffFFD100[Xius Marks Bar]|r " .. tostring(msg))
     end
 end
 
@@ -455,9 +520,13 @@ function XMB:HandleSlash(msg)
     cmd = lower(cmd or "")
     if cmd == "" or cmd == "config" or cmd == "options" then
         self:OpenOptions()
-    elseif cmd == "reset" then
-        if self.ResetPosition then
-            self:ResetPosition()
+    elseif cmd == "show" then
+        if self.ForceShow then
+            self:ForceShow()
+        end
+    elseif cmd == "reset" or cmd == "center" then
+        if self.ResetPosition and self:ResetPosition() and self.ForceShow then
+            self:ForceShow()
         end
     elseif cmd == "lock" or cmd == "unlock" then
         self:SetLocked(cmd == "lock")
@@ -472,13 +541,13 @@ function XMB:HandleSlash(msg)
             val = val / 100
         end
         if not val or not IsFiniteNumber(val) or val < 0.6 or val > 1.6 then
-            self:Print("Usage: /xmark scale 60-160 (or 0.6-1.6)")
+            self:Print("Usage: /xmarks scale 60-160 (or 0.6-1.6)")
             return
         end
         self:SetDBValue("scale", val)
         self:Print(format("Scale set to %d%%.", floor(val * 100 + 0.5)))
     elseif cmd == "help" then
-        self:Print("Commands: /xmark, /xmark reset, /xmark lock, /xmark unlock, /xmark scale 60-160, /xmark collapse")
+        self:Print("Commands: /xmarks (options), /xmarks show, /xmarks reset, /xmarks lock, /xmarks unlock, /xmarks scale 60-160, /xmarks collapse")
     else
         self:OpenOptions()
     end
@@ -491,9 +560,10 @@ do
     end
 end
 
-_G.SLASH_XIUSMARKSBAR1 = "/xmark"
+_G.SLASH_XIUSMARKSBAR1 = "/xmarks"
+_G.SLASH_XIUSMARKSBAR2 = "/xmark"
 -- Legacy alias stays bound silently so old macros keep working.
-_G.SLASH_XIUSMARKSBAR2 = "/xmb"
+_G.SLASH_XIUSMARKSBAR3 = "/xmb"
 _G.SlashCmdList.XIUSMARKSBAR = function(msg)
     XMB:HandleSlash(msg)
 end

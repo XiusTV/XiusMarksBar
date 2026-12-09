@@ -6,10 +6,6 @@
 local addonName, ns = ...
 local XMB = ns
 
-if XMB.disabled then
-    return
-end
-
 local type = type
 local tostring = tostring
 local floor = math.floor
@@ -38,10 +34,10 @@ local ORIENTATION_ITEMS = {
 }
 
 local MODIFIER_ITEMS = {
-    { value = "NONE", text = "Double-click" },
-    { value = "SHIFT", text = "Shift + double-click" },
-    { value = "ALT", text = "Alt + double-click" },
-    { value = "CTRL", text = "Ctrl + double-click" },
+    { value = "NONE", text = "Double Left-Click" },
+    { value = "SHIFT_DOUBLE", text = "Shift + Double Left-Click" },
+    { value = "ALT_DOUBLE", text = "Alt + Double Left-Click" },
+    { value = "CTRL_DOUBLE", text = "Ctrl + Double Left-Click" },
 }
 
 local TARGET_MARK_KEYS = XMB.TARGET_MARK_KEYS or {}
@@ -63,9 +59,9 @@ local function SetFlag(key, value)
     end
 end
 
-local function MarkIconLabel(tex, index, name)
-    if type(tex) == "string" and tex ~= "" then
-        return "|T" .. tex .. ":14:14:0:0|t " .. tostring(index) .. ". " .. tostring(name)
+local function MarkIconLabel(iconIndex, index, name)
+    if XMB.RaidIconMarkup and type(iconIndex) == "number" then
+        return XMB.RaidIconMarkup(iconIndex) .. tostring(index) .. ". " .. tostring(name)
     end
     return tostring(index) .. ". " .. tostring(name)
 end
@@ -212,12 +208,11 @@ local function BuildMarksAndWheelsTab(_, api)
     end, "Shows the Clear World Markers button at the end of the world markers row.")
 
     api:AddSection("Target Marks (1-8)")
-    local markTextures = XMB.MARK_TEXTURES or {}
     local markNames = XMB.MARK_NAMES or {}
     for i = 1, 8 do
         local key = TARGET_MARK_KEYS[i] or ("showTargetMark" .. i)
         local name = markNames[i] or ("Mark " .. i)
-        local label = MarkIconLabel(markTextures[i], i, name)
+        local label = MarkIconLabel(i, i, name)
         api:AddCheckbox(label, function()
             return FlagDefaultTrue(key)
         end, function(value)
@@ -231,8 +226,7 @@ local function BuildMarksAndWheelsTab(_, api)
     for i = 1, 8 do
         local key = WORLD_MARK_KEYS[i] or ("showWorldMark" .. i)
         local name = worldNames[i] or ("World Marker " .. i)
-        local tex = markTextures[worldIcon[i] or i]
-        local label = MarkIconLabel(tex, i, name)
+        local label = MarkIconLabel(worldIcon[i] or i, i, name)
         api:AddCheckbox(label, function()
             return FlagDefaultTrue(key)
         end, function(value)
@@ -245,26 +239,35 @@ local function BuildMarksAndWheelsTab(_, api)
         return FlagDefaultTrue("flywheelUnits")
     end, function(value)
         SetFlag("flywheelUnits", value)
-    end, "Double-click a unit, nameplate, or unit frame to open the radial target mark wheel at your cursor.")
+    end, "Opens XiusMB_UnitFlywheel at the cursor via Shift + Double Left-Click on a unit, nameplate, TargetFrame, or PlayerFrame.")
 
-    api:AddCheckbox("World-marker wheel (the ground)", function()
+    api:AddCheckbox("World-marker wheel (the ground / bar)", function()
         return FlagDefaultTrue("flywheelWorld")
     end, function(value)
         SetFlag("flywheelWorld", value)
-    end, "Double-click the ground to open the radial world marker wheel at your cursor.")
+    end, "Opens XiusMB_WorldFlywheel at the cursor via Shift + Double Left-Click on the ground or the bar frame.")
 
-    api:AddDropdown("Wheel modifier", MODIFIER_ITEMS, function()
+    api:AddDropdown("Wheel trigger", MODIFIER_ITEMS, function()
         local db = XMB.db
-        local mode = db and db.flywheelModifier or "NONE"
-        if mode ~= "SHIFT" and mode ~= "ALT" and mode ~= "CTRL" then
-            return "NONE"
+        local mode = db and db.flywheelModifier or "SHIFT_DOUBLE"
+        if mode == "SHIFT" then
+            return "SHIFT_DOUBLE"
+        end
+        if mode == "ALT" then
+            return "ALT_DOUBLE"
+        end
+        if mode == "CTRL" then
+            return "CTRL_DOUBLE"
+        end
+        if mode ~= "NONE" and mode ~= "SHIFT_DOUBLE" and mode ~= "ALT_DOUBLE" and mode ~= "CTRL_DOUBLE" then
+            return "SHIFT_DOUBLE"
         end
         return mode
     end, function(value)
         if XMB.SetDBValue then
             XMB:SetDBValue("flywheelModifier", value)
         end
-    end, "Hold that key and double-click a unit or the ground outside combat. Key bindings open the wheels during combat.")
+    end, "Default: Shift + Double Left-Click. Opens the matching wheel in and out of combat (single modified clicks are ignored).")
 end
 
 local function BuildTimersAndChecksTab(_, api)
@@ -308,7 +311,7 @@ Lib:RegisterModule({
     menuTitle = "Marks Bar",
     group = "HUD & Combat",
     order = 30,
-    slashCommands = { "/xmark", "/xmb" },
+    slashCommands = { "/xmarks", "/xmark", "/xmb" },
     hidePageTitle = true,
     activeSubTab = "general",
     subTabs = SUB_TABS,

@@ -1,18 +1,14 @@
 --[[
     Xius Marks Bar - Flywheel.lua
-    Double-click a unit for a radial target-mark wheel.
-    Double-click the ground for a radial world-marker wheel.
-    Key bindings open the same wheels during combat.
-    TargetFrame uses global mouse monitoring only — never HookScript on TargetFrame
-    (HookScript taints the Forever/Retail UnitPopup right-click menu).
+    Shift + Double Left-Click a unit for a radial target-mark wheel.
+    Shift + Double Left-Click the ground for a radial world-marker wheel.
+    Separate secure wheels (XiusMB_UnitFlywheel / XiusMB_WorldFlywheel) open at the cursor
+    in combat via restricted Execute / SecureHandler snippets. Spokes are pre-armed /tm and /wm macros.
+    TargetFrame OnDoubleClick is WrapScript'd only (never HookScript) so UnitPopup stays clean.
 ]]
 
 local addonName, ns = ...
 local ADDON, XMB = addonName, ns
-
-if XMB.disabled then
-    return
-end
 
 -- Private flywheel tables keep main-chunk locals well under the Lua 5.1 limit.
 local FW = ns._FW or {}
@@ -24,15 +20,18 @@ ns.Data = ns.Data or {}
 ns.Fn.Flywheel = FW
 
 local C = {
-    WHEEL = 168,
-    HALF = 84,
-    RADIUS = 58,
-    DOUBLE_WINDOW = 0.32,
+    WHEEL = 164,
+    HALF = 82,
+    RADIUS = 62,
+    INNER = 44,
+    DOUBLE_WINDOW = 0.35,
     TARGET_DOUBLE_WINDOW = 0.35,
     SAME_CLICK = 0.08,
     MOVE_LIMIT = 56,
-    SPOKE_SIZE = 36,
-    SPOKE_HOVER = 44,
+    SPOKE_SIZE = 24,
+    SPOKE_HOVER = 30,
+    CENTER_UNIT = 52,
+    CENTER_WORLD = 40,
     MONITOR_INTERVAL = 0.05,
 }
 FW.C = C
@@ -42,6 +41,7 @@ local S = {
     plateUnits = setmetatable({}, { __mode = "k" }),
     nameplateTokens = {},
     targetFrameClickAt = 0,
+    targetFrameClickUnit = nil,
     targetFramePulseAt = 0,
     targetFrameOpenAt = 0,
     targetFrameLeftWasDown = false,
@@ -56,6 +56,8 @@ local S = {
     inWorldClickHook = false,
     inFlywheelNote = false,
     nameplateWatchOn = nil,
+    worldFrameWrapped = false,
+    worldFrameClickToken = 0,
 }
 FW.S = S
 ns.State.Flywheel = S
@@ -106,7 +108,34 @@ function FW.CombatLocked()
     return XMB:CombatLocked()
 end
 
--- Resume wheel create/settings/unit attrs via XiusCore CombatGate after combat.
+function FW.SetFrameRef(frame, label, ref)
+    if not frame or not label or not ref or FW.CombatLocked() then
+        return
+    end
+    if type(_G.SecureHandlerSetFrameRef) == "function" then
+        _G.SecureHandlerSetFrameRef(frame, label, ref)
+    elseif frame.SetFrameRef then
+        frame:SetFrameRef(label, ref)
+    end
+end
+
+function FW.WrapScript(frame, script, header, preBody, postBody)
+    if not frame or not script or not header or FW.CombatLocked() then
+        return false
+    end
+    -- SecureHandlerWrapScript accepts OnClick, PreClick, PostClick, OnDoubleClick, OnEnter, OnLeave, OnShow, OnHide.
+    if script == "OnMouseUp" or script == "OnMouseDown" then
+        return false
+    end
+    if type(_G.SecureHandlerWrapScript) == "function" then
+        return pcall(_G.SecureHandlerWrapScript, frame, script, header, preBody, postBody)
+    elseif header.WrapScript then
+        return pcall(header.WrapScript, header, frame, script, preBody, postBody)
+    end
+    return false
+end
+
+-- Resume wheel create/settings/unit attrs once combat lockdown ends.
 function FW.QueueFlywheelResume()
     XMB:DeferCombat("xmb-flywheel-resume", function()
         XMB:EnsureFlywheel()
@@ -115,6 +144,9 @@ function FW.QueueFlywheelResume()
         end
         if XMB.pendingFlywheelSettings then
             XMB:ApplyFlywheelSettings()
+        end
+        if XMB.ArmBarFlywheelOpener then
+            XMB:ArmBarFlywheelOpener()
         end
         if XMB.UpdateTargetFrameMonitor then
             XMB:UpdateTargetFrameMonitor()
@@ -133,100 +165,288 @@ function FW.Clock()
     return 0
 end
 
-local UNIT_TOGGLE_SNIPPET = [[
-if self:GetAttribute("enabled") == 0 then
+-- GetMousePosition is 0..1. Anchor to UIParent (not WorldFrame) so UI scale matches
+-- GetCursorPosition() / UIParent:GetEffectiveScale() out of combat.
+local OPEN_UNIT_SNIPPET = [[
+if down or self:GetAttribute("enabled") == 0 then
   return
 end
-local wheel = self:GetFrameRef("wheel")
+local wheel = self:GetFrameRef("unitwheel")
+local other = self:GetFrameRef("worldwheel")
 local block = self:GetFrameRef("block")
-local units = self:GetFrameRef("units")
-local worlds = self:GetFrameRef("worlds")
-if not wheel or not units or not worlds then
+local wf = self:GetFrameRef("worldframe")
+local ui = self:GetFrameRef("uiparent")
+if not wheel then
   return
 end
-if wheel:IsShown() and wheel:GetAttribute("mode") == "unit" then
+if other and other:IsShown() then
+  other:Hide()
+end
+if wheel:IsShown() then
   wheel:Hide()
   if block then
     block:Hide()
   end
   return
 end
-if not UnitExists("target") then
-  return
-end
-wheel:SetAttribute("mode", "unit")
-worlds:Hide()
-units:Show()
-for i = 0, 8 do
-  local unitBtn = self:GetFrameRef("u" .. i)
-  local worldBtn = self:GetFrameRef("w" .. i)
-  if unitBtn then
-    unitBtn:SetAttribute("unit", "target")
-    unitBtn:SetAttribute("unit1", "target")
-    unitBtn:SetAttribute("*unit1", "target")
-    unitBtn:Show()
-  end
-  if worldBtn then
-    worldBtn:Hide()
-  end
-end
+wheel:SetScale(1)
+wheel:SetAlpha(1)
 wheel:ClearAllPoints()
-wheel:SetPoint("CENTER", "$cursor", "BOTTOMLEFT", 0, 0)
+if wf and ui then
+  local nx, ny = wf:GetMousePosition()
+  if nx and ny then
+    wheel:SetPoint("CENTER", ui, "BOTTOMLEFT", nx * ui:GetWidth(), ny * ui:GetHeight())
+  else
+    wheel:SetPoint("CENTER", "$cursor")
+  end
+else
+  wheel:SetPoint("CENTER", "$cursor")
+end
 if block then
   block:Show()
 end
 wheel:Show()
 ]]
 
-local WORLD_TOGGLE_SNIPPET = [[
-if self:GetAttribute("enabled") == 0 then
+local OPEN_WORLD_SNIPPET = [[
+if down or self:GetAttribute("enabled") == 0 then
   return
 end
-local wheel = self:GetFrameRef("wheel")
+local wheel = self:GetFrameRef("worldwheel")
+local other = self:GetFrameRef("unitwheel")
 local block = self:GetFrameRef("block")
-local units = self:GetFrameRef("units")
-local worlds = self:GetFrameRef("worlds")
-if not wheel or not units or not worlds then
+local wf = self:GetFrameRef("worldframe")
+local ui = self:GetFrameRef("uiparent")
+if not wheel then
   return
 end
-if wheel:IsShown() and wheel:GetAttribute("mode") == "world" then
+if other and other:IsShown() then
+  other:Hide()
+end
+if wheel:IsShown() then
   wheel:Hide()
   if block then
     block:Hide()
   end
   return
 end
-wheel:SetAttribute("mode", "world")
-units:Hide()
-worlds:Show()
-for i = 0, 8 do
-  local unitBtn = self:GetFrameRef("u" .. i)
-  local worldBtn = self:GetFrameRef("w" .. i)
-  if unitBtn then
-    unitBtn:Hide()
-  end
-  if worldBtn then
-    worldBtn:Show()
-  end
-end
+wheel:SetScale(1)
+wheel:SetAlpha(1)
 wheel:ClearAllPoints()
-wheel:SetPoint("CENTER", "$cursor", "BOTTOMLEFT", 0, 0)
+if wf and ui then
+  local nx, ny = wf:GetMousePosition()
+  if nx and ny then
+    wheel:SetPoint("CENTER", ui, "BOTTOMLEFT", nx * ui:GetWidth(), ny * ui:GetHeight())
+  else
+    wheel:SetPoint("CENTER", "$cursor")
+  end
+else
+  wheel:SetPoint("CENTER", "$cursor")
+end
 if block then
   block:Show()
 end
 wheel:Show()
 ]]
 
-local COMBAT_SNIPPET = [[
-if newstate == "combat" then
-  self:Hide()
-  local block = self:GetFrameRef("block")
-  if block then
-    block:Hide()
-  end
+local CLOSE_ALL_SNIPPET = [[
+local unit = self:GetFrameRef("unitwheel")
+local world = self:GetFrameRef("worldwheel")
+local block = self:GetFrameRef("block")
+if unit then
+  unit:Hide()
+end
+if world then
+  world:Hide()
+end
+if block then
+  block:Hide()
 end
 ]]
 
+local SPOKE_CLOSE_SNIPPET = [[
+if down then
+  return
+end
+local parent = self:GetParent()
+if parent then
+  parent:Hide()
+end
+local unit = control:GetFrameRef("unitwheel")
+local world = control:GetFrameRef("worldwheel")
+local block = control:GetFrameRef("block")
+if unit and unit:IsShown() then
+  unit:Hide()
+end
+if world and world:IsShown() then
+  world:Hide()
+end
+if block and block:IsShown() then
+  block:Hide()
+end
+]]
+
+local UNIT_FRAME_OPEN_SNIPPET = [[
+if button ~= "LeftButton" then
+  return
+end
+if control:GetAttribute("enabledUnit") == 0 then
+  return
+end
+local mode = control:GetAttribute("modifier") or "SHIFT_DOUBLE"
+local shift = IsShiftKeyDown()
+local alt = IsAltKeyDown()
+local ctrl = IsControlKeyDown()
+if mode == "SHIFT_DOUBLE" then
+  if not (shift and not alt and not ctrl) then return end
+elseif mode == "ALT_DOUBLE" then
+  if not (alt and not shift and not ctrl) then return end
+elseif mode == "CTRL_DOUBLE" then
+  if not (ctrl and not shift and not alt) then return end
+elseif mode == "NONE" then
+  if shift or alt or ctrl then return end
+else
+  return
+end
+local wheel = control:GetFrameRef("unitwheel")
+local other = control:GetFrameRef("worldwheel")
+local block = control:GetFrameRef("block")
+local wf = control:GetFrameRef("worldframe")
+local ui = control:GetFrameRef("uiparent")
+if not wheel then
+  return
+end
+if other and other:IsShown() then
+  other:Hide()
+end
+wheel:SetScale(1)
+wheel:SetAlpha(1)
+wheel:ClearAllPoints()
+if wf and ui then
+  local nx, ny = wf:GetMousePosition()
+  if nx and ny then
+    wheel:SetPoint("CENTER", ui, "BOTTOMLEFT", nx * ui:GetWidth(), ny * ui:GetHeight())
+  else
+    wheel:SetPoint("CENTER", "$cursor")
+  end
+else
+  wheel:SetPoint("CENTER", "$cursor")
+end
+if block then
+  block:Show()
+end
+wheel:Show()
+]]
+
+local BAR_WORLD_OPEN_SNIPPET = [[
+if button ~= "LeftButton" then
+  return
+end
+if control:GetAttribute("enabledWorld") == 0 then
+  return
+end
+local mode = control:GetAttribute("modifier") or "SHIFT_DOUBLE"
+local shift = IsShiftKeyDown()
+local alt = IsAltKeyDown()
+local ctrl = IsControlKeyDown()
+if mode == "SHIFT_DOUBLE" then
+  if not (shift and not alt and not ctrl) then return end
+elseif mode == "ALT_DOUBLE" then
+  if not (alt and not shift and not ctrl) then return end
+elseif mode == "CTRL_DOUBLE" then
+  if not (ctrl and not shift and not alt) then return end
+elseif mode == "NONE" then
+  if shift or alt or ctrl then return end
+else
+  return
+end
+local wheel = control:GetFrameRef("worldwheel")
+local other = control:GetFrameRef("unitwheel")
+local block = control:GetFrameRef("block")
+local wf = control:GetFrameRef("worldframe")
+local ui = control:GetFrameRef("uiparent")
+if not wheel then
+  return
+end
+if other and other:IsShown() then
+  other:Hide()
+end
+wheel:SetScale(1)
+wheel:SetAlpha(1)
+wheel:ClearAllPoints()
+if wf and ui then
+  local nx, ny = wf:GetMousePosition()
+  if nx and ny then
+    wheel:SetPoint("CENTER", ui, "BOTTOMLEFT", nx * ui:GetWidth(), ny * ui:GetHeight())
+  else
+    wheel:SetPoint("CENTER", "$cursor")
+  end
+else
+  wheel:SetPoint("CENTER", "$cursor")
+end
+if block then
+  block:Show()
+end
+wheel:Show()
+]]
+
+-- OnDoubleClick is a supported WrapScript. The client already counted the double-click.
+local WORLD_FRAME_DOUBLE_SNIPPET = [[
+if button ~= "LeftButton" then
+  return
+end
+local mode = control:GetAttribute("modifier") or "SHIFT_DOUBLE"
+local shift = IsShiftKeyDown()
+local alt = IsAltKeyDown()
+local ctrl = IsControlKeyDown()
+local okMod = false
+if mode == "SHIFT_DOUBLE" then
+  okMod = shift and not alt and not ctrl
+elseif mode == "ALT_DOUBLE" then
+  okMod = alt and not shift and not ctrl
+elseif mode == "CTRL_DOUBLE" then
+  okMod = ctrl and not shift and not alt
+elseif mode == "NONE" then
+  okMod = not shift and not alt and not ctrl
+end
+if not okMod then
+  return
+end
+local wf = control:GetFrameRef("worldframe")
+local ui = control:GetFrameRef("uiparent")
+if not (wf and ui) then
+  return
+end
+local nx, ny = wf:GetMousePosition()
+if not (nx and ny) then
+  return
+end
+local px = nx * ui:GetWidth()
+local py = ny * ui:GetHeight()
+local hasMouseover = SecureCmdOptionParse("[@mouseover,exists] 1; 0") == "1"
+local unitWheel = control:GetFrameRef("unitwheel")
+local worldWheel = control:GetFrameRef("worldwheel")
+local block = control:GetFrameRef("block")
+local wheel, other
+if hasMouseover and control:GetAttribute("enabledUnit") ~= 0 and unitWheel then
+  wheel, other = unitWheel, worldWheel
+elseif control:GetAttribute("enabledWorld") ~= 0 and worldWheel then
+  wheel, other = worldWheel, unitWheel
+else
+  return
+end
+if other and other:IsShown() then
+  other:Hide()
+end
+wheel:SetScale(1)
+wheel:SetAlpha(1)
+wheel:ClearAllPoints()
+wheel:SetPoint("CENTER", ui, "BOTTOMLEFT", px, py)
+if block then
+  block:Show()
+end
+wheel:Show()
+]]
 
 function FW.CursorRaw()
     if type(GetCursorPosition) ~= "function" then
@@ -239,6 +459,8 @@ function FW.CursorRaw()
     return x, y
 end
 
+-- Pixel under the cursor in UIParent space: GetCursorPosition() / UIParent:GetEffectiveScale().
+-- Matches restricted nx * ui:GetWidth() / ny * ui:GetHeight() at any UI scale.
 function FW.CursorPoint()
     local x, y = FW.CursorRaw()
     local scale = 1
@@ -292,15 +514,41 @@ function FW.HideTip()
     end
 end
 
-function FW.PlaceSpoke(parent, btn, index)
+function FW.PlaceSpoke(parent, btn, index, radius)
     local angle = rad(90 - (index - 1) * 45)
-    btn:SetPoint("CENTER", parent, "CENTER", cos(angle) * C.RADIUS, sin(angle) * C.RADIUS)
+    local dist = radius or C.RADIUS
+    btn:ClearAllPoints()
+    btn:SetPoint("CENTER", parent, "CENTER", cos(angle) * dist, sin(angle) * dist)
+end
+
+function FW.PaintMark(icon, index)
+    if not icon then
+        return
+    end
+    local core = ns._CF
+    if core and core.ApplyRaidIcon then
+        core.ApplyRaidIcon(icon, index)
+    else
+        icon:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcons")
+        local col = (index - 1) % 4
+        local row = math.floor((index - 1) / 4)
+        if icon.SetTexCoord then
+            icon:SetTexCoord(col * 0.25, col * 0.25 + 0.25, row * 0.25, row * 0.25 + 0.25)
+        end
+    end
+    icon:SetSize(C.SPOKE_SIZE, C.SPOKE_SIZE)
+    icon:SetAlpha(1)
+    icon:Show()
 end
 
 function FW.ArmMark(btn, kind, marker)
-    -- Identical secure click to the marks bar. Nothing wraps this OnClick.
-    -- A wrapped click runs tainted on this client, and SetRaidTarget then does nothing.
-    btn:RegisterForClicks("AnyUp", "AnyDown")
+    -- Forever 16001 forbids SetRaidTarget / PlaceRaidMarker from addon Lua
+    -- (ADDON_ACTION_FORBIDDEN UNKNOWN). Every spoke is a secure /tm or /wm macro.
+    -- useOnKeyDown=false so AnyDown+AnyUp only fires once on release.
+    if not btn or FW.CombatLocked() then
+        return
+    end
+    btn:RegisterForClicks("AnyDown", "AnyUp")
     btn:SetAttribute("useOnKeyDown", false)
     btn:SetAttribute("checkselfcast", false)
     btn:SetAttribute("checkfocuscast", false)
@@ -308,43 +556,33 @@ function FW.ArmMark(btn, kind, marker)
         btn:SetMouseClickEnabled(true)
     end
     btn:EnableMouse(true)
-    local actionType = kind == "world" and "worldmarker" or "raidtarget"
-    btn:SetAttribute("type", actionType)
-    btn:SetAttribute("type1", actionType)
-    btn:SetAttribute("*type1", actionType)
+    local macro
+    if kind == "world" then
+        if marker and marker > 0 then
+            -- Forever: place at cursor. Clear-all uses "all" (not "0").
+            macro = "/wm [@cursor] " .. marker
+            btn.xmbWorldMarker = marker
+        else
+            macro = "/cwm all"
+        end
+    else
+        if marker and marker > 0 then
+            macro = "/tm " .. marker
+        else
+            macro = "/tm 0"
+        end
+    end
+    btn:SetAttribute("type", "macro")
+    btn:SetAttribute("type1", "macro")
+    btn:SetAttribute("*type1", "macro")
+    btn:SetAttribute("macrotext", macro)
+    btn:SetAttribute("macrotext1", macro)
+    btn:SetAttribute("*macrotext1", macro)
     -- Right click has no mark. It only closes the wheel.
     btn:SetAttribute("type2", "macro")
     btn:SetAttribute("*type2", "macro")
     btn:SetAttribute("macrotext2", "")
     btn:SetAttribute("*macrotext2", "")
-    if kind == "unit" then
-        btn:SetAttribute("unit", "target")
-        btn:SetAttribute("unit1", "target")
-        btn:SetAttribute("*unit1", "target")
-    end
-    local action
-    if kind == "world" then
-        action = (marker and marker ~= 0) and "toggle" or "clear"
-        if marker and marker > 0 then
-            btn.xmbWorldMarker = marker
-        end
-    elseif marker and marker ~= 0 then
-        action = "toggle"
-    else
-        action = "clear"
-    end
-    if marker and marker ~= 0 then
-        btn:SetAttribute("marker", marker)
-        btn:SetAttribute("marker1", marker)
-        btn:SetAttribute("*marker1", marker)
-    elseif kind == "unit" then
-        btn:SetAttribute("marker", 0)
-        btn:SetAttribute("marker1", 0)
-        btn:SetAttribute("*marker1", 0)
-    end
-    btn:SetAttribute("action", action)
-    btn:SetAttribute("action1", action)
-    btn:SetAttribute("*action1", action)
     btn.xmbWheelMark = true
     if XMB.BindSpokePostClick then
         XMB.BindSpokePostClick(btn)
@@ -352,6 +590,17 @@ function FW.ArmMark(btn, kind, marker)
 end
 
 function FW.MakeActionButton(parent, name)
+    -- SecureHandlerBaseTemplate lets WrapScript PostClick hide the wheel in combat.
+    local ok, btn = pcall(
+        CreateFrame,
+        "Button",
+        name,
+        parent,
+        "SecureActionButtonTemplate,SecureHandlerBaseTemplate"
+    )
+    if ok and btn then
+        return btn
+    end
     return CreateFrame("Button", name, parent, "SecureActionButtonTemplate")
 end
 
@@ -392,7 +641,6 @@ end
 
 function XMB:ApplyFlywheelSettings()
     local db = self.db
-    local wheel = self.flywheel
     if FW.CombatLocked() then
         self.pendingFlywheelSettings = true
         FW.QueueFlywheelResume()
@@ -403,36 +651,33 @@ function XMB:ApplyFlywheelSettings()
         self:UpdateTargetFrameMonitor()
     end
     FW.SyncNameplateWatch()
+    local unitsOn = (not db or db.flywheelUnits ~= false) and 1 or 0
+    local worldOn = (not db or db.flywheelWorld ~= false) and 1 or 0
     if self.flywheelToggle then
-        self.flywheelToggle:SetAttribute("enabled", (db and db.flywheelUnits) and 1 or 0)
+        self.flywheelToggle:SetAttribute("enabled", unitsOn)
     end
     if self.flywheelWorldToggle then
-        self.flywheelWorldToggle:SetAttribute("enabled", (db and db.flywheelWorld) and 1 or 0)
+        self.flywheelWorldToggle:SetAttribute("enabled", worldOn)
     end
-    if not wheel or not wheel:IsShown() then
-        return
+    if self.flywheelHeader then
+        self.flywheelHeader:SetAttribute("enabledUnit", unitsOn)
+        self.flywheelHeader:SetAttribute("enabledWorld", worldOn)
+        self.flywheelHeader:SetAttribute("modifier", FW.NormalizedFlywheelModifier(db))
+        self.flywheelHeader:SetAttribute("wfClick1", 0)
     end
-    local mode = wheel:GetAttribute("mode")
-    local allowed = true
-    if mode == "world" then
-        allowed = db and db.flywheelWorld
-    else
-        allowed = db and db.flywheelUnits
+    if unitsOn == 0 and self.unitFlywheel and self.unitFlywheel:IsShown() then
+        self.unitFlywheel:Hide()
     end
-    if not allowed then
-        wheel:Hide()
-        if self.flywheelBlocker then
-            self.flywheelBlocker:Hide()
-        end
+    if worldOn == 0 and self.worldFlywheel and self.worldFlywheel:IsShown() then
+        self.worldFlywheel:Hide()
+    end
+    if unitsOn == 0 and worldOn == 0 and self.flywheelBlocker and self.flywheelBlocker:IsShown() then
+        self.flywheelBlocker:Hide()
     end
 end
 
 function XMB:FlywheelCombatNotice()
-    if self.flywheelCombatTold then
-        return
-    end
-    self.flywheelCombatTold = true
-    self:Print("The mark wheel can't open from a click during combat. Use the bar, or bind the wheels under Key Bindings.")
+    -- Wheels open in combat through Blizzard's restricted SecureHandler snippets.
 end
 
 function FW.CallTruthy(func, ...)
@@ -516,31 +761,15 @@ function XMB:RefreshFlywheelPortrait(unit)
 end
 
 function XMB:UseMarkUnit(unit)
-    -- mouseover and nameplate tokens disappear once the cursor moves onto an icon.
-    -- Stable unit tokens (focus, party1, raid1, etc.) can be marked directly outside combat.
+    -- Spokes use /tm macros (current target). No SetAttribute writes are needed.
     local resolved = "target"
-    if not FW.CombatLocked() and FW.IsStableUnitToken(unit) and FW.UnitIsReal(unit) then
+    if FW.IsStableUnitToken(unit) and FW.UnitIsReal(unit) then
         resolved = unit
+    elseif FW.UnitIsReal("target") then
+        resolved = "target"
     end
     self.markUnit = resolved
-    local buttons = self.flywheelUnitButtons
-    if not buttons then
-        return resolved
-    end
-    if FW.CombatLocked() then
-        self.pendingMarkUnit = true
-        FW.QueueFlywheelResume()
-        return resolved
-    end
     self.pendingMarkUnit = nil
-    for i = 1, #buttons do
-        local btn = buttons[i]
-        if btn:GetAttribute("unit") ~= resolved then
-            btn:SetAttribute("unit", resolved)
-            btn:SetAttribute("unit1", resolved)
-            btn:SetAttribute("*unit1", resolved)
-        end
-    end
     return resolved
 end
 
@@ -574,93 +803,119 @@ function FW.GetMouseFocusFrames()
 end
 
 function FW.IsOverWheel()
-    local wheel = XMB.flywheel
-    if not wheel or not wheel:IsShown() then
+    local foci = FW.GetMouseFocusFrames()
+    if not foci then
         return false
     end
-    local foci = FW.GetMouseFocusFrames()
-    if foci then
-        for i = 1, #foci do
-            local frame = foci[i]
-            local depth = 0
-            while FW.ReadableFrame(frame) and depth < 12 do
-                depth = depth + 1
-                if frame == wheel then
-                    return true
-                end
-                if not frame.GetParent then
-                    break
-                end
-                local ok, parent = pcall(frame.GetParent, frame)
-                if not ok then
-                    break
-                end
-                frame = parent
+    local unitWheel = XMB.unitFlywheel or XMB.flywheel
+    local worldWheel = XMB.worldFlywheel
+    for i = 1, #foci do
+        local frame = foci[i]
+        local depth = 0
+        while FW.ReadableFrame(frame) and depth < 12 do
+            depth = depth + 1
+            if frame == unitWheel or frame == worldWheel then
+                return true
             end
+            if not frame.GetParent then
+                break
+            end
+            local ok, parent = pcall(frame.GetParent, frame)
+            if not ok then
+                break
+            end
+            frame = parent
         end
     end
     return false
+end
+
+function FW.AnyFlywheelShown()
+    local unitWheel = XMB.unitFlywheel or XMB.flywheel
+    local worldWheel = XMB.worldFlywheel
+    if unitWheel and unitWheel.IsShown and unitWheel:IsShown() then
+        return true
+    end
+    if worldWheel and worldWheel.IsShown and worldWheel:IsShown() then
+        return true
+    end
+    return false
+end
+
+-- Open or close wheels directly from untrusted Lua ONLY outside combat lockdown.
+-- Inside combat lockdown, restricted OnDoubleClick / PostClick / Blocker snippets handle it.
+function FW.OpenOutOfCombat(kind)
+    if FW.CombatLocked() then
+        return false
+    end
+    local wheel = (kind == "world") and XMB.worldFlywheel or XMB.unitFlywheel
+    local other = (kind == "world") and XMB.unitFlywheel or XMB.worldFlywheel
+    local block = XMB.flywheelBlocker
+    if not wheel then
+        return false
+    end
+    if other and other:IsShown() then
+        other:Hide()
+    end
+    local x, y = FW.CursorPoint()
+    wheel:SetScale(1)
+    wheel:SetAlpha(1)
+    wheel:ClearAllPoints()
+    wheel:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+    if block then
+        block:Show()
+    end
+    wheel:Show()
+    return true
+end
+
+function FW.CloseAllOutOfCombat()
+    if FW.CombatLocked() then
+        return
+    end
+    if XMB.unitFlywheel and XMB.unitFlywheel:IsShown() then
+        XMB.unitFlywheel:Hide()
+    end
+    if XMB.worldFlywheel and XMB.worldFlywheel:IsShown() then
+        XMB.worldFlywheel:Hide()
+    end
+    if XMB.flywheelBlocker and XMB.flywheelBlocker:IsShown() then
+        XMB.flywheelBlocker:Hide()
+    end
 end
 
 function XMB:CloseFlywheel()
     if FW.CombatLocked() then
         return
     end
-    if self.flywheel and self.flywheel:IsShown() then
-        self.flywheel:Hide()
-    end
-    if self.flywheelBlocker and self.flywheelBlocker:IsShown() then
-        self.flywheelBlocker:Hide()
-    end
-    if self.flywheelEsc and self.flywheelEsc:IsShown() then
+    FW.CloseAllOutOfCombat()
+    if self.flywheelEsc and self.flywheelEsc.IsShown and self.flywheelEsc:IsShown() then
         self.flywheelEsc:Hide()
     end
 end
 
--- Hide the wheel when combat starts. Secure state driver also hides it; this clears
--- overlays immediately. Never touches TargetFrame attributes or anchors.
 function XMB:ForceCloseFlywheel()
     S.hasPendingClick = false
     S.lastClick.kind = nil
     S.targetFrameClickAt = 0
     S.targetFramePulseAt = 0
     S.targetFrameLeftWasDown = false
-    if self.flywheelEsc and self.flywheelEsc.IsShown and self.flywheelEsc:IsShown() then
-        self.flywheelEsc:Hide()
-    end
-    -- Never Hide() secure frames from insecure combat code; state driver owns that.
     if FW.CombatLocked() then
         return
     end
-    local wheel = self.flywheel
-    if wheel and wheel:IsShown() then
-        wheel:Hide()
+    if self.flywheelEsc and self.flywheelEsc.IsShown and self.flywheelEsc:IsShown() then
+        self.flywheelEsc:Hide()
     end
-    local block = self.flywheelBlocker
-    if block and block:IsShown() then
-        block:Hide()
-    end
+    FW.CloseAllOutOfCombat()
 end
 
--- Never call EnableMouse(false) on hidden buttons so the secure combat toggle can show them.
-function FW.ShowWheelList(list, shown)
-    if not list then
-        return
-    end
-    for i = 1, #list do
-        local btn = list[i]
-        if shown then
-            btn:Show()
-        else
-            btn:Hide()
-        end
-    end
+function FW.ShowRings(kind)
+    -- Separate secure wheels are shown/hidden as whole frames; spokes stay pre-laid-out.
 end
 
 function XMB:OpenFlywheel(kind, unit)
     local db = self.db
-    local wheel = self.flywheel
-    if not db or not wheel then
+    if not db or not self.flywheelHeader or FW.CombatLocked() then
         return
     end
     if kind == "world" then
@@ -672,65 +927,19 @@ function XMB:OpenFlywheel(kind, unit)
         if not db.flywheelUnits then
             return
         end
-    end
-    if FW.CombatLocked() then
-        self:FlywheelCombatNotice()
-        return
-    end
-    if kind == "unit" then
-        local resolved = self:UseMarkUnit(unit)
-        if not FW.UnitIsReal(resolved) then
-            self:Print("Select a unit, then open the mark wheel.")
-            return
+        if unit and FW.UnitIsReal(unit) then
+            self.markUnit = unit
+        elseif FW.UnitIsReal("target") then
+            self.markUnit = "target"
         end
-        self:RefreshFlywheelPortrait(resolved)
-    elseif self.flywheelPortrait then
-        self.flywheelPortrait:Hide()
+        self:RefreshFlywheelPortrait(self.markUnit or "target")
     end
-
-    local block = self.flywheelBlocker
-    if wheel:IsShown() and wheel:GetAttribute("mode") == kind then
-        wheel:Hide()
-        if block then
-            block:Hide()
+    if FW.OpenOutOfCombat(kind) then
+        self.flywheelOpenedAt = FW.Clock()
+        if self.flywheelEsc then
+            self.flywheelEsc:Show()
         end
-        return
     end
-
-    local pointOk, x, y = pcall(FW.CursorPoint)
-    if not pointOk or not IsFiniteNumber(x) or not IsFiniteNumber(y) then
-        x = (UIParent:GetWidth() or 1024) * 0.5
-        y = (UIParent:GetHeight() or 768) * 0.5
-    end
-    -- Out of combat, show the wheel directly. Key bindings use the secure toggle buttons.
-    wheel:SetAttribute("mode", kind)
-    wheel:ClearAllPoints()
-    wheel:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
-
-    if kind == "world" then
-        FW.ShowWheelList(self.flywheelUnitButtons, false)
-        if self.flywheelUnits then
-            self.flywheelUnits:Hide()
-        end
-        if self.flywheelWorlds then
-            self.flywheelWorlds:Show()
-        end
-        FW.ShowWheelList(self.flywheelWorldButtons, true)
-    else
-        FW.ShowWheelList(self.flywheelWorldButtons, false)
-        if self.flywheelWorlds then
-            self.flywheelWorlds:Hide()
-        end
-        if self.flywheelUnits then
-            self.flywheelUnits:Show()
-        end
-        FW.ShowWheelList(self.flywheelUnitButtons, true)
-    end
-    if block then
-        block:Show()
-    end
-    wheel:Show()
-    self.flywheelOpenedAt = FW.Clock()
 end
 
 function FW.RawEqual(a, b)
@@ -852,7 +1061,7 @@ function FW.PlateUnit(plate)
         local candidate = S.nameplateTokens[n]
         if FW.UnitIsReal(candidate) then
             local ok, got = pcall(C_NamePlate.GetNamePlateForUnit, candidate)
-            if ok and not IsSecret(got) and got == plate then
+            if ok and FW.ReadableFrame(got) and got == plate then
                 S.plateUnits[plate] = candidate
                 return candidate
             end
@@ -916,7 +1125,7 @@ function FW.FlushFlywheelClick()
         return
     end
     S.hasPendingClick = false
-    if not XMB.db or FW.CombatLocked() then
+    if not XMB.db then
         return
     end
     if FW.IsOverWheel() then
@@ -935,7 +1144,7 @@ function FW.FlushFlywheelClick()
         end
     end
 
-    if XMB.flywheel and XMB.flywheel:IsShown() then
+    if FW.AnyFlywheelShown() then
         if (clickTime - (XMB.flywheelOpenedAt or 0)) > 0.05 then
             XMB:CloseFlywheel()
         end
@@ -953,6 +1162,8 @@ function FW.FlushFlywheelClick()
         return
     end
 
+    -- Every mode (including Shift/Alt/Ctrl) requires a double left-click within DOUBLE_WINDOW.
+    -- A single modified click must never open the wheel (preserves loot/stack-split/chat-link).
     local guid = kind == "unit" and FW.ReadableGUID(unit) or nil
     local previousKind = S.lastClick.kind
     local previousUnit = S.lastClick.unit
@@ -1017,19 +1228,37 @@ function FW.KeyIsDown(fn)
     return down and true or false
 end
 
--- NONE is a plain double-click. SHIFT, ALT, and CTRL require that key alone.
+-- Normalize legacy single-click modifier values to the double-click equivalents.
+function FW.NormalizedFlywheelModifier(db)
+    local mode = db and db.flywheelModifier or "SHIFT_DOUBLE"
+    if mode == "SHIFT" then
+        return "SHIFT_DOUBLE"
+    end
+    if mode == "ALT" then
+        return "ALT_DOUBLE"
+    end
+    if mode == "CTRL" then
+        return "CTRL_DOUBLE"
+    end
+    if mode == "SHIFT_DOUBLE" or mode == "ALT_DOUBLE" or mode == "CTRL_DOUBLE" or mode == "NONE" then
+        return mode
+    end
+    return "SHIFT_DOUBLE"
+end
+
+-- Every mode opens on double left-click. Modifier modes also require that key held on both clicks.
 function FW.FlywheelModifierMatches(db)
-    local mode = db and db.flywheelModifier or "NONE"
+    local mode = FW.NormalizedFlywheelModifier(db)
     local shift = FW.KeyIsDown(IsShiftKeyDown)
     local alt = FW.KeyIsDown(IsAltKeyDown)
     local ctrl = FW.KeyIsDown(IsControlKeyDown)
-    if mode == "SHIFT" then
+    if mode == "SHIFT_DOUBLE" then
         return shift and not alt and not ctrl
     end
-    if mode == "ALT" then
+    if mode == "ALT_DOUBLE" then
         return alt and not shift and not ctrl
     end
-    if mode == "CTRL" then
+    if mode == "CTRL_DOUBLE" then
         return ctrl and not shift and not alt
     end
     return not shift and not alt and not ctrl
@@ -1040,7 +1269,7 @@ function XMB:NoteFlywheelClick(kind, unit)
         return
     end
     local db = self.db
-    if not db or FW.CombatLocked() then
+    if not db then
         return
     end
     if not db.flywheelUnits and not db.flywheelWorld then
@@ -1083,10 +1312,7 @@ function XMB:NoteFlywheelClick(kind, unit)
     S.inFlywheelNote = false
 end
 
-function FW.CanOpenTargetFrameWheel()
-    if FW.CombatLocked() then
-        return false
-    end
+function FW.CanOpenTargetFrameWheel(unit)
     local db = XMB.db
     if not db or not db.flywheelUnits then
         return false
@@ -1097,15 +1323,16 @@ function FW.CanOpenTargetFrameWheel()
     if FW.CallTruthy(IsMouselooking) or FW.CallTruthy(SpellIsTargeting) then
         return false
     end
-    -- TargetFrame / portrait double-click always marks the current target.
-    if not FW.UnitIsReal("target") then
+    unit = unit or "target"
+    if not FW.UnitIsReal(unit) then
         return false
     end
     return true
 end
 
-function FW.OpenTargetFrameWheel()
-    if not FW.CanOpenTargetFrameWheel() then
+function FW.OpenTargetFrameWheel(unit)
+    unit = unit or "target"
+    if not FW.CanOpenTargetFrameWheel(unit) then
         return
     end
     local now = FW.Clock()
@@ -1114,31 +1341,28 @@ function FW.OpenTargetFrameWheel()
     end
     S.targetFrameOpenAt = now
     S.targetFrameClickAt = 0
+    S.targetFrameClickUnit = nil
     S.targetFramePulseAt = 0
     -- OpenFlywheel centers on GetCursorPosition() / UIParent scale and clamps to screen.
-    XMB:OpenFlywheel("unit", "target")
+    XMB:OpenFlywheel("unit", unit)
 end
 
--- True when the cursor is over TargetFrame / its container / portrait region.
--- Never reads or writes TargetFrame scripts — only IsMouseOver / GetMouseFoci.
-function FW.CursorOverTargetFrame()
-    local tf = _G.TargetFrame
-    if not FW.ReadableFrame(tf) then
+local function CheckStaticFrameHit(rootFrame, container, portrait)
+    if not FW.ReadableFrame(rootFrame) then
         return false
     end
-    if tf.IsShown then
-        local okShown, shown = pcall(tf.IsShown, tf)
+    if rootFrame.IsShown then
+        local okShown, shown = pcall(rootFrame.IsShown, rootFrame)
         if not okShown or IsSecret(shown) or not shown then
             return false
         end
     end
-    if tf.IsMouseOver then
-        local ok, over = pcall(tf.IsMouseOver, tf)
+    if rootFrame.IsMouseOver then
+        local ok, over = pcall(rootFrame.IsMouseOver, rootFrame)
         if ok and not IsSecret(over) and over == true then
             return true
         end
     end
-    local container = tf.TargetFrameContainer
     if FW.ReadableFrame(container) and container.IsMouseOver then
         local ok, over = pcall(container.IsMouseOver, container)
         if ok and not IsSecret(over) and over == true then
@@ -1154,7 +1378,7 @@ function FW.CursorOverTargetFrame()
         local depth = 0
         while FW.ReadableFrame(frame) and depth < 16 do
             depth = depth + 1
-            if frame == tf or frame == container or frame == _G.TargetFramePortrait then
+            if frame == rootFrame or (container and frame == container) or (portrait and frame == portrait) then
                 return true
             end
             if not frame.GetParent then
@@ -1170,15 +1394,30 @@ function FW.CursorOverTargetFrame()
     return false
 end
 
+-- Returns "target" when cursor is over TargetFrame, "player" when over PlayerFrame, or nil.
+-- Skips frames already wrapped with restricted OnDoubleClick so GLOBAL_MOUSE_DOWN never double-fires.
+function FW.StaticUnitFrameUnderCursor(skipWrapped)
+    local tf = _G.TargetFrame
+    if tf and (not skipWrapped or not tf.xmbFlywheelWrapped) and CheckStaticFrameHit(tf, tf.TargetFrameContainer, _G.TargetFramePortrait) then
+        return "target"
+    end
+    local pf = _G.PlayerFrame
+    if pf and (not skipWrapped or not pf.xmbFlywheelWrapped) and CheckStaticFrameHit(pf, pf.PlayerFrameContainer, _G.PlayerPortrait or _G.PlayerFramePortrait) then
+        return "player"
+    end
+    return nil
+end
+
 function FW.IsUnderTargetFrame(frame)
     local tf = _G.TargetFrame
-    if not FW.ReadableFrame(tf) or not FW.ReadableFrame(frame) then
+    local pf = _G.PlayerFrame
+    if not FW.ReadableFrame(frame) then
         return false
     end
     local depth = 0
     while FW.ReadableFrame(frame) and depth < 16 do
         depth = depth + 1
-        if frame == tf then
+        if (tf and frame == tf) or (pf and frame == pf) then
             return true
         end
         if not frame.GetParent then
@@ -1193,20 +1432,13 @@ function FW.IsUnderTargetFrame(frame)
     return false
 end
 
--- Rising-edge LeftButton press over TargetFrame within 0.35s opens the wheel.
--- RightButton is never observed here, so UnitPopup stays untainted.
-function FW.NoteTargetFrameLeftClick()
-    if FW.CombatLocked() then
+-- Rising-edge LeftButton press over TargetFrame or PlayerFrame. Always needs a double left-click
+-- within TARGET_DOUBLE_WINDOW (and the configured modifier, if any). A single Shift+click is ignored
+-- so Blizzard Shift-click actions stay intact. RightButton is never observed here (UnitPopup safe).
+function FW.NoteTargetFrameLeftClick(unit)
+    if not unit or not FW.CanOpenTargetFrameWheel(unit) then
         S.targetFrameClickAt = 0
-        S.targetFramePulseAt = 0
-        return
-    end
-    if not FW.CanOpenTargetFrameWheel() then
-        S.targetFrameClickAt = 0
-        return
-    end
-    if not FW.CursorOverTargetFrame() then
-        S.targetFrameClickAt = 0
+        S.targetFrameClickUnit = nil
         return
     end
     local now = FW.Clock()
@@ -1215,23 +1447,26 @@ function FW.NoteTargetFrameLeftClick()
     end
     S.targetFramePulseAt = now
     local dt = now - S.targetFrameClickAt
-    if S.targetFrameClickAt > 0 and dt <= C.TARGET_DOUBLE_WINDOW and dt > C.SAME_CLICK then
-        FW.OpenTargetFrameWheel()
+    if S.targetFrameClickAt > 0 and S.targetFrameClickUnit == unit and dt <= C.TARGET_DOUBLE_WINDOW and dt > C.SAME_CLICK then
+        FW.OpenTargetFrameWheel(unit)
         return
     end
     S.targetFrameClickAt = now
+    S.targetFrameClickUnit = unit
 end
 
 function FW.OnTargetFrameLeftEdge()
     if FW.CombatLocked() then
         S.targetFrameClickAt = 0
-        S.targetFramePulseAt = 0
+        S.targetFrameClickUnit = nil
         return
     end
-    if FW.CursorOverTargetFrame() then
-        FW.NoteTargetFrameLeftClick()
+    local unit = FW.StaticUnitFrameUnderCursor(true)
+    if unit then
+        FW.NoteTargetFrameLeftClick(unit)
     else
         S.targetFrameClickAt = 0
+        S.targetFrameClickUnit = nil
     end
 end
 
@@ -1245,10 +1480,6 @@ function FW.OnTargetFrameMonitorUpdate(_, elapsed)
         return
     end
     S.monitorElapsed = 0
-    if FW.CombatLocked() then
-        S.targetFrameLeftWasDown = false
-        return
-    end
     local db = XMB.db
     if not db or not db.flywheelUnits then
         S.targetFrameLeftWasDown = false
@@ -1330,11 +1561,6 @@ function FW.HookNameplate(unit)
         if ok then
             plate = got
         end
-    elseif GetNamePlateForUnit then
-        local ok, got = pcall(GetNamePlateForUnit, unit)
-        if ok then
-            plate = got
-        end
     end
     if not FW.ReadableFrame(plate) then
         return
@@ -1361,63 +1587,85 @@ function FW.HookStaticUnitFrames()
 end
 
 function XMB:CreateFlywheel()
-    if self.flywheel then
+    if self.flywheelHeader then
         return
     end
 
-    local wheel = CreateFrame("Frame", "XiusMB_Flywheel", UIParent, "SecureHandlerStateTemplate")
-    wheel:SetSize(C.WHEEL, C.WHEEL)
-    wheel:SetFrameStrata("TOOLTIP")
-    wheel:SetFrameLevel(50)
-    wheel:EnableMouse(true)
-    if wheel.SetToplevel then
-        wheel:SetToplevel(true)
+    local headerTpl = "SecureHandlerBaseTemplate"
+    local okHeader, header = pcall(CreateFrame, "Frame", "XiusMB_FlywheelHeader", UIParent, headerTpl)
+    if not okHeader or not header then
+        header = CreateFrame("Frame", "XiusMB_FlywheelHeader", UIParent, "SecureHandlerStateTemplate")
     end
-    if wheel.SetPropagateMouseClicks then
-        pcall(wheel.SetPropagateMouseClicks, wheel, false)
+    header:Hide()
+    self.flywheelHeader = header
+    ns.UI.flywheelHeader = header
+
+    local function MakeWheel(name)
+        local wheel = CreateFrame("Frame", name, UIParent, "SecureHandlerStateTemplate")
+        wheel:SetSize(C.WHEEL, C.WHEEL)
+        wheel:SetScale(1)
+        wheel:SetFrameStrata("FULLSCREEN_DIALOG")
+        wheel:SetFrameLevel(80)
+        wheel:EnableMouse(true)
+        if wheel.SetToplevel then
+            wheel:SetToplevel(true)
+        end
+        if wheel.SetPropagateMouseClicks then
+            pcall(wheel.SetPropagateMouseClicks, wheel, false)
+        end
+        wheel:SetClampedToScreen(true)
+        wheel:Hide()
+        return wheel
     end
-    wheel:SetClampedToScreen(true)
-    wheel:Hide()
-    self.flywheel = wheel
-    ns.UI.flywheel = wheel
+
+    local unitWheel = MakeWheel("XiusMB_UnitFlywheel")
+    local worldWheel = MakeWheel("XiusMB_WorldFlywheel")
+    self.unitFlywheel = unitWheel
+    self.worldFlywheel = worldWheel
+    self.flywheel = unitWheel
+    ns.UI.flywheel = unitWheel
+    ns.UI.unitFlywheel = unitWheel
+    ns.UI.worldFlywheel = worldWheel
 
     local block = CreateFrame("Button", "XiusMB_FlywheelBlocker", UIParent, "SecureHandlerClickTemplate")
     block:SetAllPoints(UIParent)
     block:SetFrameStrata("FULLSCREEN_DIALOG")
-    block:SetFrameLevel(10)
-    block:RegisterForClicks("AnyUp")
+    block:SetFrameLevel(40)
+    block:RegisterForClicks("LeftButtonDown", "RightButtonDown")
     block:EnableMouse(true)
-    block:SetFrameRef("wheel", wheel)
-    block:SetAttribute("_onclick", [[
-local wheel = self:GetFrameRef("wheel")
-if wheel then
-  wheel:Hide()
-end
-self:Hide()
-]])
+    FW.SetFrameRef(block, "unitwheel", unitWheel)
+    FW.SetFrameRef(block, "worldwheel", worldWheel)
+    FW.SetFrameRef(block, "block", block)
+    block:SetAttribute("_onclick", CLOSE_ALL_SNIPPET)
     block:Hide()
     self.flywheelBlocker = block
 
-    -- Secure right-click surface on the wheel background so right-click closes even during combat.
-    local closeSurface = CreateFrame("Button", "XiusMB_FlywheelClose", wheel, "SecureHandlerClickTemplate")
-    closeSurface:SetAllPoints(wheel)
-    closeSurface:SetFrameLevel(wheel:GetFrameLevel() + 1)
-    closeSurface:RegisterForClicks("RightButtonUp")
-    closeSurface:SetFrameRef("wheel", wheel)
-    closeSurface:SetFrameRef("block", block)
-    closeSurface:SetAttribute("_onclick", [[
-local wheel = self:GetFrameRef("wheel")
-if wheel then
-  wheel:Hide()
-end
-local block = self:GetFrameRef("block")
-if block then
-  block:Hide()
-end
-]])
+    FW.SetFrameRef(header, "unitwheel", unitWheel)
+    FW.SetFrameRef(header, "worldwheel", worldWheel)
+    FW.SetFrameRef(header, "block", block)
+    FW.SetFrameRef(header, "uiparent", UIParent)
+    if WorldFrame then
+        FW.SetFrameRef(header, "worldframe", WorldFrame)
+    end
+    header:SetAttribute("enabledUnit", 1)
+    header:SetAttribute("enabledWorld", 1)
+    header:SetAttribute("modifier", FW.NormalizedFlywheelModifier(self.db))
+    header:SetAttribute("wfClick1", 0)
 
-    -- Non-protected helper registered in UISpecialFrames so ESCAPE closes the wheel outside combat
-    -- without enabling keyboard capture on the protected wheel (which would block WASD in combat).
+    local function MakeCloseSurface(wheel)
+        local closeSurface = CreateFrame("Button", wheel:GetName() .. "Close", wheel, "SecureHandlerClickTemplate")
+        closeSurface:SetAllPoints(wheel)
+        closeSurface:SetFrameLevel(wheel:GetFrameLevel() + 1)
+        closeSurface:RegisterForClicks("RightButtonUp")
+        FW.SetFrameRef(closeSurface, "unitwheel", unitWheel)
+        FW.SetFrameRef(closeSurface, "worldwheel", worldWheel)
+        FW.SetFrameRef(closeSurface, "block", block)
+        closeSurface:SetAttribute("_onclick", CLOSE_ALL_SNIPPET)
+        return closeSurface
+    end
+    MakeCloseSurface(unitWheel)
+    MakeCloseSurface(worldWheel)
+
     local escFrame = CreateFrame("Frame", "XiusMB_FlywheelEsc", UIParent)
     escFrame:Hide()
     if type(UISpecialFrames) == "table" then
@@ -1433,31 +1681,11 @@ end
         end
     end
     escFrame:SetScript("OnHide", function()
-        if wheel:IsShown() and not FW.CombatLocked() then
-            wheel:Hide()
-            if block:IsShown() then
-                block:Hide()
-            end
+        if not FW.CombatLocked() then
+            FW.CloseAllOutOfCombat()
         end
     end)
     self.flywheelEsc = escFrame
-
-    local units = CreateFrame("Frame", "XiusMB_FlywheelUnits", wheel)
-    units:SetAllPoints()
-    units:EnableMouse(false)
-    units:SetFrameLevel(wheel:GetFrameLevel() + 5)
-    units:Hide()
-    units:SetScript("OnShow", function()
-        XMB:RefreshFlywheelPortrait()
-    end)
-    self.flywheelUnits = units
-
-    local worlds = CreateFrame("Frame", "XiusMB_FlywheelWorlds", wheel)
-    worlds:SetAllPoints()
-    worlds:EnableMouse(false)
-    worlds:SetFrameLevel(wheel:GetFrameLevel() + 5)
-    worlds:Hide()
-    self.flywheelWorlds = worlds
 
     local function SpokeEnter(self)
         if self.icon then
@@ -1465,16 +1693,23 @@ end
         end
         FW.ShowTip(self, self.tipTitle, self.tipLine)
     end
-
     local function SpokeLeave(self)
         if self.icon then
             self.icon:SetSize(C.SPOKE_SIZE, C.SPOKE_SIZE)
         end
         FW.HideTip()
     end
-
     local function CenterEnter(self)
         FW.ShowTip(self, self.tipTitle, self.tipLine)
+    end
+
+    local function ArmSpokeClose(btn)
+        if not btn.xmbCloseWrapped then
+            local ok = FW.WrapScript(btn, "PostClick", header, SPOKE_CLOSE_SNIPPET)
+            if ok then
+                btn.xmbCloseWrapped = true
+            end
+        end
     end
 
     local function AddSpokeIcon(btn, texture, isWorld)
@@ -1497,38 +1732,36 @@ end
     self.flywheelUnitButtons = {}
     self.flywheelWorldButtons = {}
 
-    local function AddMark(parentList, parent, name, kind, marker, texture, title, line)
-        local btn = FW.MakeActionButton(parent, name)
-        btn:SetFrameLevel((parent:GetFrameLevel() or 0) + 20)
+    local function AddMark(parentList, wheel, other, name, kind, marker, texture, title, line)
+        local btn = FW.MakeActionButton(wheel, name)
+        btn:SetFrameLevel((wheel:GetFrameLevel() or 0) + 20)
         FW.ArmMark(btn, kind, marker)
+        ArmSpokeClose(btn)
         btn.tipTitle = title
         btn.tipLine = line
         if marker == 0 then
-            btn:SetSize(64, 64)
-            btn:SetPoint("CENTER", parent, "CENTER", 0, 0)
+            local csz = kind == "world" and C.CENTER_WORLD or C.CENTER_UNIT
+            btn:SetSize(csz, csz)
+            btn:SetPoint("CENTER", wheel, "CENTER", 0, 0)
             btn:SetScript("OnEnter", CenterEnter)
             btn:SetScript("OnLeave", FW.HideTip)
         else
+            btn.xmbSpoke = marker
             AddSpokeIcon(btn, texture, kind == "world")
-            FW.PlaceSpoke(parent, btn, marker)
+            FW.PaintMark(btn.icon, kind == "world" and WORLD_ICON[marker] or marker)
+            FW.PlaceSpoke(wheel, btn, marker, C.RADIUS)
         end
         parentList[#parentList + 1] = btn
         return btn
     end
 
     local unitCenter = AddMark(
-        self.flywheelUnitButtons,
-        units,
-        "XiusMB_FW_UClear",
-        "unit",
-        0,
-        nil,
-        "Clear target mark",
-        "Click to remove the mark. Right-click to close."
+        self.flywheelUnitButtons, unitWheel, worldWheel, "XiusMB_FW_UClear", "unit", 0, nil,
+        "Clear target mark", "Click to remove the mark. Right-click to close."
     )
     local portrait = unitCenter:CreateTexture(nil, "ARTWORK")
     portrait:SetPoint("CENTER")
-    portrait:SetSize(60, 60)
+    portrait:SetSize(48, 48)
     if unitCenter.CreateMaskTexture and portrait.AddMaskTexture then
         local okMask, mask = pcall(unitCenter.CreateMaskTexture, unitCenter)
         if okMask and mask and mask.SetTexture then
@@ -1542,26 +1775,14 @@ end
 
     for i = 1, 8 do
         AddMark(
-            self.flywheelUnitButtons,
-            units,
-            "XiusMB_FW_U" .. i,
-            "unit",
-            i,
-            MARK_TEXTURES[i],
-            MARK_NAMES[i],
-            "Left-click to mark. Right-click to close."
+            self.flywheelUnitButtons, unitWheel, worldWheel, "XiusMB_FW_U" .. i, "unit", i, MARK_TEXTURES[i],
+            MARK_NAMES[i], "Left-click to mark. Right-click to close."
         )
     end
 
     local worldCenter = AddMark(
-        self.flywheelWorldButtons,
-        worlds,
-        "XiusMB_FW_WClear",
-        "world",
-        0,
-        nil,
-        "Clear world marks",
-        "Click to clear all ground markers. Right-click to close."
+        self.flywheelWorldButtons, worldWheel, unitWheel, "XiusMB_FW_WClear", "world", 0, nil,
+        "Clear world marks", "Click to clear all ground markers. Right-click to close."
     )
     local worldIcon = worldCenter:CreateTexture(nil, "ARTWORK")
     worldIcon:SetPoint("CENTER")
@@ -1570,14 +1791,8 @@ end
 
     for i = 1, 8 do
         AddMark(
-            self.flywheelWorldButtons,
-            worlds,
-            "XiusMB_FW_W" .. i,
-            "world",
-            i,
-            MARK_TEXTURES[WORLD_ICON[i]],
-            WORLD_NAMES[i],
-            "Left-click to place or clear ground marker. Right-click to close."
+            self.flywheelWorldButtons, worldWheel, unitWheel, "XiusMB_FW_W" .. i, "world", i, MARK_TEXTURES[WORLD_ICON[i]],
+            WORLD_NAMES[i], "Left-click to place or clear ground marker. Right-click to close."
         )
     end
 
@@ -1587,19 +1802,16 @@ end
         toggle:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
         toggle:SetAlpha(0)
         toggle:EnableMouse(false)
-        toggle:RegisterForClicks("AnyUp")
+        toggle:RegisterForClicks("AnyDown", "AnyUp")
         toggle:SetAttribute("enabled", enabled and 1 or 0)
-        toggle:SetFrameRef("wheel", wheel)
-        toggle:SetFrameRef("block", block)
-        toggle:SetFrameRef("units", units)
-        toggle:SetFrameRef("worlds", worlds)
+        FW.SetFrameRef(toggle, "unitwheel", unitWheel)
+        FW.SetFrameRef(toggle, "worldwheel", worldWheel)
+        FW.SetFrameRef(toggle, "block", block)
+        FW.SetFrameRef(toggle, "uiparent", UIParent)
+        if WorldFrame then
+            FW.SetFrameRef(toggle, "worldframe", WorldFrame)
+        end
         toggle:SetAttribute("_onclick", snippet)
-        for i = 1, #self.flywheelUnitButtons do
-            toggle:SetFrameRef("u" .. (i - 1), self.flywheelUnitButtons[i])
-        end
-        for i = 1, #self.flywheelWorldButtons do
-            toggle:SetFrameRef("w" .. (i - 1), self.flywheelWorldButtons[i])
-        end
         toggle:Show()
         return toggle
     end
@@ -1607,61 +1819,171 @@ end
     local db = self.db
     self.flywheelToggle = SetupToggleButton(
         "XiusMB_FlywheelToggle",
-        UNIT_TOGGLE_SNIPPET,
+        OPEN_UNIT_SNIPPET,
         not db or db.flywheelUnits ~= false
     )
     self.flywheelWorldToggle = SetupToggleButton(
         "XiusMB_FlywheelWorldToggle",
-        WORLD_TOGGLE_SNIPPET,
+        OPEN_WORLD_SNIPPET,
         not db or db.flywheelWorld ~= false
     )
 
-    wheel:SetFrameRef("block", block)
-    wheel:SetAttribute("_onstate-combat", COMBAT_SNIPPET)
-    pcall(RegisterStateDriver, wheel, "combat", "[combat] combat; nocombat")
-
-    wheel:SetScript("OnShow", function(self)
+    local function OnWheelShow()
         XMB.flywheelOpenedAt = FW.Clock()
         pcall(watcher.RegisterEvent, watcher, "GLOBAL_MOUSE_UP")
-        if self:GetAttribute("mode") ~= "world" then
-            XMB:RefreshFlywheelPortrait()
-        end
         if not FW.CombatLocked() and escFrame then
             escFrame:Show()
         end
-    end)
-
-    wheel:SetScript("OnHide", function()
-        pcall(watcher.UnregisterEvent, watcher, "GLOBAL_MOUSE_UP")
-        FW.HideTip()
-        FW.ResetWheelIcons()
-        if escFrame and escFrame:IsShown() then
-            escFrame:Hide()
-        end
-        if not FW.CombatLocked() then
-            if block:IsShown() then
+    end
+    local function OnWheelHide()
+        if not FW.AnyFlywheelShown() then
+            pcall(watcher.UnregisterEvent, watcher, "GLOBAL_MOUSE_UP")
+            FW.HideTip()
+            FW.ResetWheelIcons()
+            if escFrame and escFrame:IsShown() then
+                escFrame:Hide()
+            end
+            if not FW.CombatLocked() and block:IsShown() then
+                -- Blocker is secure; only hide it out of combat from untrusted code.
                 block:Hide()
             end
-            if XMB.markUnit and XMB.markUnit ~= "target" then
-                XMB:UseMarkUnit("target")
-            end
         end
+    end
+    unitWheel:SetScript("OnShow", function()
+        OnWheelShow()
+        XMB:RefreshFlywheelPortrait()
     end)
+    unitWheel:SetScript("OnHide", OnWheelHide)
+    worldWheel:SetScript("OnShow", OnWheelShow)
+    worldWheel:SetScript("OnHide", OnWheelHide)
+
+    FW.ArmUnitFrameOpeners()
+    FW.ArmWorldFrameOpener()
+    if self.ArmBarFlywheelOpener then
+        self:ArmBarFlywheelOpener()
+    end
 end
 
--- Do not hooksecurefunc SecureActionButton_OnClick — that taints the secure
--- click path. Close the wheel from an insecure PostClick / deferred timer only.
-function FW.CloseWheelAfterMark()
+function FW.ArmUnitFrameOpeners()
+    if S.unitFrameOpenersArmed then
+        return
+    end
+    if FW.CombatLocked() then
+        XMB:DeferCombat("xmb-arm-unit-openers", FW.ArmUnitFrameOpeners)
+        return
+    end
+    local header = XMB.flywheelHeader
+    if not header then
+        return
+    end
+    -- OnDoubleClick only: never wrap OnClick/OnMouseUp so TargetFrame UnitPopup stays clean.
+    local function WrapFrame(frame)
+        if not frame or frame.xmbFlywheelWrapped then
+            return
+        end
+        local ok = FW.WrapScript(frame, "OnDoubleClick", header, UNIT_FRAME_OPEN_SNIPPET)
+        if ok then
+            frame.xmbFlywheelWrapped = true
+        end
+    end
+    WrapFrame(_G.TargetFrame)
+    WrapFrame(_G.PlayerFrame)
+    S.unitFrameOpenersArmed = true
+end
+
+function XMB:ArmBarFlywheelOpener()
+    local host = self.host
+    local header = self.flywheelHeader
+    if not host or not header or host.xmbBarFlywheelWrapped then
+        return
+    end
+    if FW.CombatLocked() then
+        XMB:DeferCombat("xmb-arm-bar-opener", function()
+            XMB:ArmBarFlywheelOpener()
+        end)
+        return
+    end
+    local ok = FW.WrapScript(host, "OnDoubleClick", header, BAR_WORLD_OPEN_SNIPPET)
+    if ok then
+        host.xmbBarFlywheelWrapped = true
+    end
+end
+
+function FW.WorldFrameHasDoubleClick()
+    if not WorldFrame or type(WorldFrame.HasScript) ~= "function" then
+        return false
+    end
+    local ok, has = pcall(WorldFrame.HasScript, WorldFrame, "OnDoubleClick")
+    return ok and has and true or false
+end
+
+function FW.ArmWorldFrameOpener()
+    if S.worldFrameOpenerArmed then
+        return
+    end
+    if FW.CombatLocked() then
+        XMB:DeferCombat("xmb-arm-world-opener", FW.ArmWorldFrameOpener)
+        return
+    end
+    local header = XMB.flywheelHeader
+    if not header or not WorldFrame then
+        return
+    end
+    -- WorldFrame is not a secure Button. Wrap OnDoubleClick only when this client actually has that script.
+    -- OnMouseUp / OnMouseDown are rejected by SecureHandlerWrapScript and must never be passed.
+    local wrapped = false
+    if FW.WorldFrameHasDoubleClick() then
+        local ok = FW.WrapScript(WorldFrame, "OnDoubleClick", header, WORLD_FRAME_DOUBLE_SNIPPET)
+        wrapped = ok and true or false
+    end
+    S.worldFrameWrapped = wrapped
+    S.worldFrameOpenerArmed = true
+end
+
+-- Out of combat only. Two modifier-matching LeftButton releases within 0.35s open the wheel.
+-- In combat this returns immediately; the restricted OnDoubleClick wrap, the bar OnDoubleClick wrap,
+-- and the XiusMB_FlywheelWorldToggle keybind button open the protected wheel instead.
+function FW.NoteWorldShiftDouble()
     if FW.CombatLocked() then
         return
     end
-    local wheel = XMB.flywheel
-    if wheel and wheel:IsShown() then
-        wheel:Hide()
+    local db = XMB.db
+    if not db or (not db.flywheelUnits and not db.flywheelWorld) then
+        S.worldShiftAt = 0
+        return
     end
-    local block = XMB.flywheelBlocker
-    if block and block:IsShown() then
-        block:Hide()
+    if not FW.FlywheelModifierMatches(db) then
+        S.worldShiftAt = 0
+        return
+    end
+    if FW.CallTruthy(IsMouselooking) or FW.CallTruthy(SpellIsTargeting) or FW.IsOverWheel() then
+        return
+    end
+    local now = FW.Clock()
+    local x, y = FW.CursorRaw()
+    local dt = now - (S.worldShiftAt or 0)
+    local dx = x - (S.worldShiftX or 0)
+    local dy = y - (S.worldShiftY or 0)
+    local moved = (dx * dx + dy * dy) > (C.MOVE_LIMIT * C.MOVE_LIMIT)
+    if (S.worldShiftAt or 0) > 0 and dt <= C.DOUBLE_WINDOW and dt > C.SAME_CLICK and not moved then
+        S.worldShiftAt = 0
+        if db.flywheelUnits and FW.UnitIsReal("mouseover") then
+            XMB:OpenFlywheel("unit", "mouseover")
+        elseif db.flywheelWorld then
+            XMB:OpenFlywheel("world")
+        end
+        return
+    end
+    S.worldShiftAt = now
+    S.worldShiftX = x
+    S.worldShiftY = y
+end
+
+-- Do not hooksecurefunc SecureActionButton_OnClick — that taints the secure
+-- click path. In combat SPOKE_CLOSE_SNIPPET hides the wheel on PostClick.
+function FW.CloseWheelAfterMark()
+    if not FW.CombatLocked() then
+        FW.CloseAllOutOfCombat()
     end
 end
 
@@ -1683,13 +2005,12 @@ function FW.BindSpokePostClick(btn)
         if self.icon then
             self.icon:SetSize(C.SPOKE_SIZE, C.SPOKE_SIZE)
         end
-        if FW.CombatLocked() then
-            return
-        end
-        if C_Timer and C_Timer.After then
-            C_Timer.After(0, FW.CloseWheelAfterMark)
-        else
-            FW.CloseWheelAfterMark()
+        if not FW.CombatLocked() then
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0, FW.CloseWheelAfterMark)
+            else
+                FW.CloseWheelAfterMark()
+            end
         end
     end)
 end
@@ -1708,7 +2029,7 @@ function FW.HandleUnitButtonClick(frame)
 end
 
 function FW.OnUnitButtonClick(self, button)
-    if S.inUnitClickHook or FW.CombatLocked() or button ~= "LeftButton" then
+    if S.inUnitClickHook or button ~= "LeftButton" then
         return
     end
     S.inUnitClickHook = true
@@ -1745,19 +2066,19 @@ end
 
 if WorldFrame and WorldFrame.HookScript then
     local function OnWorldClick(_, button)
-        if S.inWorldClickHook or FW.CombatLocked() then
+        if S.inWorldClickHook then
             return
         end
         S.inWorldClickHook = true
         if button == "RightButton" then
-            if XMB.flywheel and XMB.flywheel:IsShown() and not FW.IsOverWheel() then
+            if not FW.CombatLocked() and FW.AnyFlywheelShown() and not FW.IsOverWheel() then
                 XMB:CloseFlywheel()
             end
             S.inWorldClickHook = false
             return
         end
-        if button == "LeftButton" then
-            pcall(FW.HandleWorldLeftClick)
+        if button == "LeftButton" and not S.worldFrameWrapped and not FW.CombatLocked() then
+            pcall(FW.NoteWorldShiftDouble)
         end
         S.inWorldClickHook = false
     end
@@ -1772,7 +2093,7 @@ function FW.CreateFlywheelCall()
 end
 
 function XMB:EnsureFlywheel()
-    if self.flywheel then
+    if self.flywheelHeader then
         self.flywheelFailed = nil
         return
     end
@@ -1784,7 +2105,7 @@ function XMB:EnsureFlywheel()
     self.pendingFlywheel = nil
     self.flywheelFailed = nil
     local created, err = pcall(FW.CreateFlywheelCall)
-    if not created or not self.flywheel then
+    if not created or not self.flywheelHeader then
         self.flywheelFailed = true
         self:Print("Could not create the mark wheel. " .. tostring(err or "incomplete wheel"))
     else
@@ -1799,7 +2120,7 @@ watcher:RegisterEvent("PLAYER_REGEN_DISABLED")
 watcher:RegisterEvent("PLAYER_TARGET_CHANGED")
 pcall(watcher.RegisterEvent, watcher, "NAME_PLATE_UNIT_ADDED")
 -- GLOBAL_MOUSE_DOWN is armed by UpdateTargetFrameMonitor when the unit wheel is enabled.
--- Out-of-combat wheel resume uses XiusCore CombatGate (no local PLAYER_REGEN_ENABLED).
+-- Out-of-combat wheel resume uses XMB:DeferCombat (shared regen listener, armed only while queued).
 
 watcher:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" then
@@ -1833,12 +2154,12 @@ watcher:SetScript("OnEvent", function(_, event, arg1)
             S.targetFrameClickAt = 0
             S.targetFramePulseAt = 0
         end
-        if XMB.flywheel and XMB.flywheel:IsShown() and XMB.flywheel:GetAttribute("mode") == "unit" then
+        if XMB.unitFlywheel and XMB.unitFlywheel:IsShown() then
             XMB:RefreshFlywheelPortrait()
         end
     elseif event == "GLOBAL_MOUSE_DOWN" then
         -- LeftButton only. RightButton is ignored so TargetFrame UnitPopup stays native.
-        if arg1 ~= "LeftButton" or FW.CombatLocked() then
+        if arg1 ~= "LeftButton" then
             return
         end
         local db = XMB.db
@@ -1847,22 +2168,27 @@ watcher:SetScript("OnEvent", function(_, event, arg1)
         end
         FW.OnTargetFrameLeftEdge()
     elseif event == "GLOBAL_MOUSE_UP" then
-        if not (XMB.flywheel and XMB.flywheel:IsShown()) or FW.CombatLocked() then
+        if FW.CombatLocked() or not FW.AnyFlywheelShown() then
             return
         end
         if arg1 ~= "LeftButton" and arg1 ~= "RightButton" then
             return
         end
-        if (FW.Clock() - (XMB.flywheelOpenedAt or 0)) > 0.05 and not FW.IsOverWheel() then
+        if (FW.Clock() - (XMB.flywheelOpenedAt or 0)) > 0.22 and not FW.IsOverWheel() then
             XMB:CloseFlywheel()
         end
     elseif event == "PLAYER_REGEN_DISABLED" then
-        -- Secure state driver hides the wheel. Clear insecure state only.
-        XMB:ForceCloseFlywheel()
-        FW.StopTargetFrameOnUpdate()
-        if XMB.markUnit and XMB.markUnit ~= "target" then
-            XMB:UseMarkUnit("target")
+        -- Keep open wheels usable in combat. Only clear insecure click bookkeeping.
+        S.hasPendingClick = false
+        S.lastClick.kind = nil
+        S.targetFrameClickAt = 0
+        S.targetFramePulseAt = 0
+        S.targetFrameLeftWasDown = false
+        if XMB.flywheelEsc and XMB.flywheelEsc:IsShown() then
+            XMB.flywheelEsc:Hide()
         end
+        FW.StopTargetFrameOnUpdate()
+        XMB.markUnit = "target"
         FW.QueueFlywheelResume()
     end
 end)

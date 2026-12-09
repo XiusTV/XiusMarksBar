@@ -8,10 +8,6 @@
 local addonName, ns = ...
 local ADDON, XMB = addonName, ns
 
-if XMB.disabled then
-    return
-end
-
 -- Private core tables keep main-chunk locals well under the Lua 5.1 limit.
 local CF = ns._CF or {}
 ns._CF = CF
@@ -27,22 +23,24 @@ local C = {
     BTN = 20,
     GAP = 2,
     GROUP_GAP = 5,
-    ROW_GAP = 5,
+    ROW_GAP = 2,
+    DRAWER_GAP = 2,
     GRIP_W = 8,
     NUM_W = 20,
     RC_W = 26,
     ROLE_W = 20,
+    MARK = 22,
+    ICON = 18,
+    DEFAULT_X = 0,
+    DEFAULT_Y = -180,
+    STRATA = "HIGH",
 }
 C.COLLAPSED_H = C.PAD + C.HEADER_H + C.PAD
-C.ROW_W = (9 * C.BTN) + (8 * C.GAP)
+C.ROW_W = (9 * C.MARK) + (8 * C.GAP)
 CF.C = C
 ns.Data.Core = C
 
 local S = {
-    pullSerial = 0,
-    activePullSec = nil,
-    activePullEnd = 0,
-    pullTicker = nil,
     layoutQueued = false,
     visibilityQueued = false,
     lastWorldNoticeAt = -10,
@@ -50,6 +48,10 @@ local S = {
     inRightClickHook = false,
     fontPath = nil,
     gradientPairs = nil,
+    loginSettled = false,
+    barClickAt = 0,
+    barClickX = 0,
+    barClickY = 0,
 }
 CF.S = S
 ns.State.Core = S
@@ -78,18 +80,18 @@ local NUM_W, RC_W, ROLE_W = C.NUM_W, C.RC_W, C.ROLE_W
 local COLLAPSED_H, ROW_W = C.COLLAPSED_H, C.ROW_W
 
 local COLOR = {
-    cardBg = { 0.015, 0.015, 0.015, 0.78 },
+    cardBg = { 0.06, 0.06, 0.08, 0.82 },
     cardEdge = { 0.22, 0.19, 0.13, 0.70 },
     rule = { 0.45, 0.36, 0.16, 0.60 },
     btnTop = { 0.075, 0.068, 0.058, 0.95 },
     btnBottom = { 0.025, 0.025, 0.025, 0.95 },
     btnTopHot = { 0.13, 0.11, 0.07, 1 },
     btnBottomHot = { 0.04, 0.035, 0.03, 1 },
-    btnTopOn = { 0.20, 0.16, 0.07, 1 },
-    btnBottomOn = { 0.07, 0.055, 0.03, 1 },
+    btnTopOn = { 0.26, 0.20, 0.08, 1 },
+    btnBottomOn = { 0.09, 0.07, 0.03, 1 },
     btnEdge = { 0.40, 0.32, 0.15, 0.90 },
-    btnEdgeHot = { 0.72, 0.58, 0.24, 1 },
-    btnEdgeOn = { 0.85, 0.68, 0.26, 1 },
+    btnEdgeHot = { 0.78, 0.62, 0.26, 1 },
+    btnEdgeOn = { 1.00, 0.82, 0.24, 1 },
     gold = { 0.92, 0.76, 0.28 },
     text = { 0.86, 0.72, 0.32 },
     good = { 0.45, 0.78, 0.45 },
@@ -138,7 +140,7 @@ function CF.CombatLocked()
     return XMB:CombatLocked()
 end
 
--- Coalesce secure bar layout/visibility through XiusCore CombatGate.
+-- Coalesce secure bar layout/visibility until combat lockdown ends.
 function CF.QueueBarRefresh()
     XMB:DeferCombat("xmb-bar-refresh", function()
         if not XMB.host then
@@ -165,87 +167,31 @@ function CF.FrameShown(frame)
     return shown == true
 end
 
--- WoW lowercases attribute names before OnAttributeChanged sees them.
-local HOST_SNIPPET = [[
-if name ~= "panel" and name ~= "relayout" then
-  return
+function CF.ApplyCardChrome(frame)
+    if not frame or frame.xmbChrome then
+        return
+    end
+    local ui = _G.XiusCore and _G.XiusCore.UI
+    if frame.SetBackdrop and ui and ui.ApplyHudBackdrop then
+        ui.ApplyHudBackdrop(frame, 10, COLOR.cardBg[4])
+    elseif frame.SetBackdrop then
+        pcall(frame.SetBackdrop, frame, {
+            bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            tile = false,
+            edgeSize = 10,
+            insets = { left = 3, right = 3, top = 3, bottom = 3 },
+        })
+        pcall(frame.SetBackdropColor, frame, COLOR.cardBg[1], COLOR.cardBg[2], COLOR.cardBg[3], COLOR.cardBg[4])
+        pcall(frame.SetBackdropBorderColor, frame, 0.86, 0.72, 0.34, 0.95)
+    else
+        local bg = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
+        bg:SetAllPoints()
+        bg:SetColorTexture(COLOR.cardBg[1], COLOR.cardBg[2], COLOR.cardBg[3], COLOR.cardBg[4])
+        CF.MakeEdges(frame, "BORDER", COLOR.cardEdge[1], COLOR.cardEdge[2], COLOR.cardEdge[3], COLOR.cardEdge[4], false)
+    end
+    frame.xmbChrome = true
 end
-local trow = self:GetFrameRef("trow")
-local wrow = self:GetFrameRef("wrow")
-if not trow or not wrow then
-  return
-end
-local pad = self:GetAttribute("pad") or 5
-local headerH = self:GetAttribute("headerh") or 22
-local rowH = self:GetAttribute("rowh") or 22
-local gap = self:GetAttribute("rowgap") or 4
-local up = self:GetAttribute("growup") == 1
-local panel = self:GetAttribute("panel") or 0
-local showT = panel == 1
-local showW = panel == 2
-local width = self:GetAttribute("headerw")
-if showT or showW then
-  local rowWidth = showT and self:GetAttribute("troww") or self:GetAttribute("wroww")
-  if rowWidth and (not width or rowWidth > width) then
-    width = rowWidth
-  end
-end
-if width and width > 0 then
-  self:SetWidth(width)
-end
-local y = pad + headerH
-if showT then
-  y = y + gap
-  trow:ClearAllPoints()
-  if up then
-    trow:SetPoint("BOTTOMLEFT", self, "BOTTOMLEFT", pad, y)
-  else
-    trow:SetPoint("TOPLEFT", self, "TOPLEFT", pad, -y)
-  end
-  y = y + rowH
-  trow:Show()
-else
-  trow:Hide()
-end
-if showW then
-  y = y + gap
-  wrow:ClearAllPoints()
-  if up then
-    wrow:SetPoint("BOTTOMLEFT", self, "BOTTOMLEFT", pad, y)
-  else
-    wrow:SetPoint("TOPLEFT", self, "TOPLEFT", pad, -y)
-  end
-  y = y + rowH
-  wrow:Show()
-else
-  wrow:Hide()
-end
-self:SetHeight(y + pad)
-]]
-
-local TOGGLE_TARGET = [[
-local host = self:GetFrameRef("host")
-if not host then
-  return
-end
-if host:GetAttribute("panel") == 1 then
-  host:SetAttribute("panel", 0)
-else
-  host:SetAttribute("panel", 1)
-end
-]]
-
-local TOGGLE_WORLD = [[
-local host = self:GetFrameRef("host")
-if not host then
-  return
-end
-if host:GetAttribute("panel") == 2 then
-  host:SetAttribute("panel", 0)
-else
-  host:SetAttribute("panel", 2)
-end
-]]
 
 function CF.SetFont(fs, size)
     if not S.fontPath and GameFontNormal and GameFontNormal.GetFont then
@@ -258,6 +204,12 @@ function CF.SetFont(fs, size)
         S.fontPath = "Fonts\\FRIZQT__.TTF"
     end
     pcall(fs.SetFont, fs, S.fontPath, size, "OUTLINE")
+    if fs.SetShadowColor then
+        fs:SetShadowColor(0, 0, 0, 1)
+    end
+    if fs.SetShadowOffset then
+        fs:SetShadowOffset(1, -1)
+    end
 end
 
 function CF.MakeEdges(frame, layer, r, g, b, a, inset)
@@ -373,14 +325,27 @@ function CF.ShowTip(owner, title, line)
     if not XMB.db or not XMB.db.showTooltips or not GameTooltip then
         return
     end
-    local host = XMB.host
-    if host then
+    local anchor = XMB.host
+    if anchor then
+        if XMB.growUp then
+            if CF.FrameShown(XMB.worldRow) then
+                anchor = XMB.worldRow
+            elseif CF.FrameShown(XMB.targetRow) then
+                anchor = XMB.targetRow
+            end
+        else
+            if CF.FrameShown(XMB.worldRow) then
+                anchor = XMB.worldRow
+            elseif CF.FrameShown(XMB.targetRow) then
+                anchor = XMB.targetRow
+            end
+        end
         pcall(GameTooltip.SetOwner, GameTooltip, owner, "ANCHOR_NONE")
         GameTooltip:ClearAllPoints()
         if XMB.growUp then
-            GameTooltip:SetPoint("BOTTOMLEFT", host, "TOPLEFT", 0, 4)
+            GameTooltip:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 4)
         else
-            GameTooltip:SetPoint("TOPLEFT", host, "BOTTOMLEFT", 0, -4)
+            GameTooltip:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4)
         end
     else
         pcall(GameTooltip.SetOwner, GameTooltip, owner, "ANCHOR_TOP")
@@ -442,6 +407,58 @@ function CF.MakeButton(parent, name, template, width)
     return btn
 end
 
+-- Pre-arms a SecureActionButtonTemplate with slash macros. Writes are illegal in combat.
+-- useOnKeyDown=false so RegisterForClicks("AnyDown","AnyUp") only fires the macro on release.
+function CF.ArmMacro(btn, macro, macroRight)
+    if not btn or CF.CombatLocked() then
+        return
+    end
+    btn:RegisterForClicks("AnyDown", "AnyUp")
+    btn:SetAttribute("useOnKeyDown", false)
+    btn:SetAttribute("checkselfcast", false)
+    btn:SetAttribute("checkfocuscast", false)
+    btn:SetAttribute("type", "macro")
+    btn:SetAttribute("type1", "macro")
+    btn:SetAttribute("*type1", "macro")
+    btn:SetAttribute("macrotext", macro)
+    btn:SetAttribute("macrotext1", macro)
+    btn:SetAttribute("*macrotext1", macro)
+    if type(macroRight) == "string" then
+        btn:SetAttribute("type2", "macro")
+        btn:SetAttribute("*type2", "macro")
+        btn:SetAttribute("macrotext2", macroRight)
+        btn:SetAttribute("*macrotext2", macroRight)
+    else
+        btn:SetAttribute("type2", "")
+        btn:SetAttribute("*type2", "")
+        btn:SetAttribute("macrotext2", "")
+        btn:SetAttribute("*macrotext2", "")
+    end
+end
+
+function CF.SetFrameRef(frame, label, ref)
+    if not frame or not label or not ref or CF.CombatLocked() then
+        return
+    end
+    if type(_G.SecureHandlerSetFrameRef) == "function" then
+        _G.SecureHandlerSetFrameRef(frame, label, ref)
+    elseif frame.SetFrameRef then
+        frame:SetFrameRef(label, ref)
+    end
+end
+
+function CF.WrapScript(header, frame, script, pre, post)
+    if not header or not frame or not script or CF.CombatLocked() then
+        return false
+    end
+    if type(_G.SecureHandlerWrapScript) == "function" then
+        return pcall(_G.SecureHandlerWrapScript, frame, script, header, pre, post)
+    elseif header.WrapScript then
+        return pcall(header.WrapScript, header, frame, script, pre, post)
+    end
+    return false
+end
+
 function CF.AddLabel(btn, text, color)
     if btn.label then
         btn.label:SetText(text)
@@ -455,6 +472,79 @@ function CF.AddLabel(btn, text, color)
     fs:SetTextColor(color[1], color[2], color[3], 1)
     btn.label = fs
     return fs
+end
+
+-- Always bind the 4x4 UI-RaidTargetingIcons sheet BEFORE setting UV coords.
+-- SetRaidTargetIconTexture only calls SetTexCoord; calling it on a single-icon file
+-- crops a 25% corner or renders blank when per-index files are absent in Forever 16001.
+function CF.ApplyRaidIcon(icon, index)
+    if not icon or not IsFiniteNumber(index) or index < 1 or index > 8 then
+        return
+    end
+    icon:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcons")
+    local col = (index - 1) % 4
+    local row = floor((index - 1) / 4)
+    local x1 = col * 0.25
+    local y1 = row * 0.25
+    if icon.SetTexCoord then
+        icon:SetTexCoord(x1, x1 + 0.25, y1, y1 + 0.25)
+    elseif type(SetRaidTargetIconTexture) == "function" then
+        pcall(SetRaidTargetIconTexture, icon, index)
+    end
+    icon:SetSize(C.ICON, C.ICON)
+    icon:SetAlpha(1)
+    icon:Show()
+end
+
+function CF.PresentDrawer(row, buttons, world)
+    if not row or not buttons then
+        return
+    end
+    local db = XMB.db
+    local keys = world and WORLD_MARK_KEYS or TARGET_MARK_KEYS
+    local clearKey = world and "showWorldClear" or "showTargetClear"
+    local locked = CF.CombatLocked()
+    if not locked then
+        local hostLevel = (XMB.host and XMB.host.GetFrameLevel and XMB.host:GetFrameLevel()) or 20
+        row:SetFrameStrata(C.STRATA)
+        row:SetFrameLevel(hostLevel + 2)
+    end
+    local btnLevel = (row:GetFrameLevel() or 22) + 2
+    for i = 1, #buttons do
+        local btn = buttons[i]
+        if btn then
+            local enabled = true
+            if db then
+                if i <= 8 then
+                    enabled = db[keys[i]] ~= false
+                else
+                    enabled = db[clearKey] ~= false
+                end
+            end
+            if not locked then
+                btn:SetSize(C.MARK, C.MARK)
+                btn:SetFrameLevel(btnLevel)
+                btn:SetShown(enabled)
+            end
+            if btn.icon then
+                if i <= 8 then
+                    CF.ApplyRaidIcon(btn.icon, world and WORLD_ICON[i] or i)
+                else
+                    btn.icon:SetTexture("Interface\\Buttons\\UI-GroupLoot-Pass-Up")
+                    if btn.icon.SetTexCoord then
+                        btn.icon:SetTexCoord(0, 1, 0, 1)
+                    end
+                end
+                btn.icon:SetSize(C.ICON, C.ICON)
+                btn.icon:SetAlpha(1)
+                btn.icon:Show()
+            end
+            if btn.flare then
+                btn.flare:SetAlpha(1)
+                btn.flare:Show()
+            end
+        end
+    end
 end
 
 function CF.AddIcon(btn, texture, size)
@@ -485,53 +575,6 @@ function CF.SafeBool(fn, ...)
     return val and true or false
 end
 
-function CF.TryChannel(msg, channel)
-    if not channel then
-        return false
-    end
-    local sendFn = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
-    if type(sendFn) ~= "function" then
-        return false
-    end
-    local ok, sent = pcall(sendFn, msg, channel)
-    if not ok then
-        return false
-    end
-    -- A false return means that channel refused the message. nil means it was sent.
-    return sent ~= false
-end
-
-function CF.Say(msg)
-    local instCat = LE_PARTY_CATEGORY_INSTANCE or 2
-    local homeCat = LE_PARTY_CATEGORY_HOME or 1
-    local inInstanceGroup = CF.SafeBool(IsInGroup, instCat)
-    local inHomeRaid = CF.SafeBool(IsInRaid, homeCat)
-    local inAnyRaid = CF.SafeBool(IsInRaid)
-    local inHomeGroup = CF.SafeBool(IsInGroup, homeCat)
-    local inAnyGroup = CF.SafeBool(IsInGroup)
-    local leader = CF.SafeBool(UnitIsGroupLeader, "player") or CF.SafeBool(UnitIsGroupAssistant, "player")
-
-    if inAnyRaid and leader and CF.TryChannel(msg, "RAID_WARNING") then
-        return
-    end
-    if inInstanceGroup and CF.TryChannel(msg, "INSTANCE_CHAT") then
-        return
-    end
-    if inHomeRaid and CF.TryChannel(msg, "RAID") then
-        return
-    end
-    if inHomeGroup and CF.TryChannel(msg, "PARTY") then
-        return
-    end
-    if not inInstanceGroup and inAnyRaid and CF.TryChannel(msg, "RAID") then
-        return
-    end
-    if not inInstanceGroup and inAnyGroup and CF.TryChannel(msg, "PARTY") then
-        return
-    end
-    XMB:Print(msg)
-end
-
 function XMB:NotifyWorldMarkerRequirement()
     local now = CF.Now()
     if now - S.lastWorldNoticeAt < 3 then
@@ -551,89 +594,25 @@ function XMB:NotifyWorldMarkerRequirement()
     end
 end
 
-function CF.CancelPull(silent)
-    S.pullSerial = S.pullSerial + 1
-    local hadTicker = S.pullTicker ~= nil
-    if S.pullTicker then
-        S.pullTicker:Cancel()
-        S.pullTicker = nil
-    end
-    S.activePullSec = nil
-    S.activePullEnd = 0
-    if C_PartyInfo and C_PartyInfo.DoCountdown then
-        local ok = pcall(C_PartyInfo.DoCountdown, 0)
-        if ok and not hadTicker then
-            return
-        end
-    end
-    if hadTicker and not silent then
-        CF.Say("Pull cancelled!")
-    end
-end
-
-function CF.DoPull(seconds, button)
+function XMB:NotifyGroupActionRequirement(actionName)
     local now = CF.Now()
-    local isRunning = (S.pullTicker ~= nil) or (S.activePullEnd > now)
-    if button == "RightButton" or (isRunning and S.activePullSec == seconds) then
-        if isRunning then
-            CF.CancelPull(false)
-        end
+    if now - S.lastWorldNoticeAt < 3 then
         return
     end
-    if isRunning then
-        CF.CancelPull(true)
-    end
-
-    S.pullSerial = S.pullSerial + 1
-    local serial = S.pullSerial
-    if S.pullTicker then
-        S.pullTicker:Cancel()
-        S.pullTicker = nil
-    end
-    S.activePullSec = seconds
-    S.activePullEnd = now + seconds
-
-    local canBlizzCountdown = C_PartyInfo and type(C_PartyInfo.DoCountdown) == "function"
-    if canBlizzCountdown and CF.SafeBool(IsInRaid) then
-        if not CF.SafeBool(UnitIsGroupLeader, "player") and not CF.SafeBool(UnitIsGroupAssistant, "player") then
-            canBlizzCountdown = false
-        end
-    end
-    if canBlizzCountdown then
-        local ok, started = pcall(C_PartyInfo.DoCountdown, seconds)
-        if ok and started ~= false then
-            return
-        end
-    end
-
-    CF.Say(format("Pull in %d", seconds))
-    if not C_Timer or not C_Timer.NewTicker then
+    if IsInGroup and not CF.SafeBool(IsInGroup) then
+        S.lastWorldNoticeAt = now
+        self:Print(actionName .. " requires being in a party or raid.")
         return
     end
-    local elapsed = 0
-    S.pullTicker = C_Timer.NewTicker(1, function(ticker)
-        if serial ~= S.pullSerial then
-            if S.pullTicker == ticker then
-                S.pullTicker = nil
-            end
-            ticker:Cancel()
-            return
-        end
-        elapsed = elapsed + 1
-        local left = seconds - elapsed
-        if left > 0 then
-            CF.Say(tostring(left))
-            return
-        end
-        S.activePullSec = nil
-        S.activePullEnd = 0
-        CF.Say("GO!")
-        if S.pullTicker == ticker then
-            S.pullTicker = nil
-        end
-        ticker:Cancel()
-    end, seconds)
+    local canLead = CF.SafeBool(UnitIsGroupLeader, "player")
+        or (IsInRaid and CF.SafeBool(IsInRaid) and CF.SafeBool(UnitIsGroupAssistant, "player"))
+    if not canLead then
+        S.lastWorldNoticeAt = now
+        self:Print(actionName .. " requires group leader or raid assistant permission.")
+    end
 end
+
+-- Bar pull, ready, role, target, and world buttons execute exclusively via pre-armed slash macros.
 
 function XMB:ResolveGrowUp()
     local db = self.db
@@ -654,20 +633,144 @@ function XMB:ResolveGrowUp()
     return true
 end
 
-function XMB:EnsurePosition()
-    local db, host = self.db, self.host
-    if IsFiniteNumber(db.headerLeft) and IsFiniteNumber(db.headerBottom) and IsFiniteNumber(db.headerTop) then
+-- Prevent WoW's layout-local.txt from ever overwriting our canonical saved position.
+function CF.BlockLayoutLocal(host)
+    if not host or CF.CombatLocked() then
         return
     end
-    local s = CF.ReadNumber(host:GetScale(), 1)
-    if s <= 0 then
-        s = 1
+    if type(host.SetDontSavePosition) == "function" then
+        pcall(host.SetDontSavePosition, host, true)
     end
-    local w = CF.ReadNumber(host:GetWidth(), 300) * s
-    local uiW = CF.ReadNumber(UIParent:GetWidth(), 1024)
-    db.headerLeft = floor((uiW - w) / 2 + 0.5)
-    db.headerBottom = 200
-    db.headerTop = db.headerBottom + COLLAPSED_H * s
+    if type(host.SetUserPlaced) == "function" then
+        pcall(host.SetUserPlaced, host, false)
+    end
+end
+
+function XMB:HasSavedPosition(db)
+    db = db or self.db
+    if type(db) ~= "table" then
+        return false
+    end
+    if IsFiniteNumber(db.headerLeft) and IsFiniteNumber(db.headerBottom) and IsFiniteNumber(db.headerTop) then
+        return true
+    end
+    if type(db.pos) == "table" and type(db.pos.point) == "string" and IsFiniteNumber(db.pos.x) and IsFiniteNumber(db.pos.y) then
+        return true
+    end
+    return false
+end
+
+function CF.UISize()
+    local uiW = CF.ReadNumber(UIParent:GetWidth(), 0)
+    local uiH = CF.ReadNumber(UIParent:GetHeight(), 0)
+    if uiW <= 0 then
+        uiW = 1024
+    end
+    if uiH <= 0 then
+        uiH = 768
+    end
+    return uiW, uiH
+end
+
+function CF.HeaderWidth(host)
+    local w = CF.ReadNumber(XMB.headerWidth, 0)
+    if w <= 0 and host then
+        w = CF.ReadNumber(host:GetWidth(), 0)
+    end
+    if w <= 0 then
+        w = 177
+    end
+    return w
+end
+
+-- Position persistence: db.headerLeft / headerBottom / headerTop (UIParent units) and db.pos (the exact
+-- anchor, relative to UIParent) are the single source of truth. XMB.db, XiusMarksBarDB and
+-- XiusUIDB.marks are the same table; the helpers below also mirror the position into any copy that is
+-- not (the active XiusCore profile snapshot) and into XiusCore's Unlock Frames mover record.
+function CF.ActiveProfileMarks()
+    if type(XiusUIDB) ~= "table" or type(XiusUIDB.profiles) ~= "table" then
+        return nil
+    end
+    local name = XiusUIDB.activeProfile
+    local core = _G.XiusCore
+    if core and type(core.ActiveProfileName) == "function" then
+        local ok, active = pcall(core.ActiveProfileName, core)
+        if ok and type(active) == "string" then
+            name = active
+        end
+    end
+    local profile = type(name) == "string" and XiusUIDB.profiles[name] or nil
+    if type(profile) == "table" and type(profile.marks) == "table" then
+        return profile.marks
+    end
+    return nil
+end
+
+function CF.CopyPosition(dst, src)
+    if type(dst) ~= "table" or dst == src then
+        return
+    end
+    dst.headerLeft, dst.headerBottom, dst.headerTop = src.headerLeft, src.headerBottom, src.headerTop
+    if type(src.pos) == "table" then
+        dst.pos = {
+            point = src.pos.point,
+            relativePoint = src.pos.relativePoint,
+            x = src.pos.x,
+            y = src.pos.y,
+        }
+    else
+        dst.pos = nil
+    end
+end
+
+function CF.MirrorPosition(db)
+    CF.CopyPosition(XiusMarksBarDB, db)
+    if type(XiusUIDB) == "table" then
+        CF.CopyPosition(XiusUIDB.marks, db)
+    end
+    CF.CopyPosition(CF.ActiveProfileMarks(), db)
+end
+
+-- Wipes the saved position from every store together (reset, or corrupt data).
+function CF.ClearSavedPosition(db)
+    if type(db) == "table" then
+        db.headerLeft, db.headerBottom, db.headerTop, db.pos = nil, nil, nil, nil
+        CF.MirrorPosition(db)
+    end
+    local core = _G.XiusCore
+    if core and core.Movers and core.Movers.ClearSavedPosition then
+        pcall(core.Movers.ClearSavedPosition, core.Movers, "Marks")
+    end
+    XMB.positionDirty = true
+end
+
+function CF.HasHeaderCoords(db)
+    return type(db) == "table"
+        and IsFiniteNumber(db.headerLeft)
+        and IsFiniteNumber(db.headerBottom)
+        and IsFiniteNumber(db.headerTop)
+        and db.headerTop > db.headerBottom
+end
+
+-- Load-time check. A saved position is discarded only when the data itself is corrupt (not numbers,
+-- or top below bottom). It is never judged against UIParent's size: while addons load, UIParent still
+-- reports its unscaled 1365 x 768 size, before the UI scale is applied, so an "off screen" test made
+-- then wipes a perfectly good position and replaces it with a default. SetClampedToScreen keeps the
+-- bar reachable if the screen really did shrink.
+function CF.ValidateSavedPosition()
+    local db = XMB.db
+    if not db then
+        return nil
+    end
+    local l, b, t = db.headerLeft, db.headerBottom, db.headerTop
+    if l == nil and b == nil and t == nil then
+        return nil
+    end
+    if CF.HasHeaderCoords(db) then
+        return nil
+    end
+    CF.ClearSavedPosition(db)
+    return "saved position was corrupted"
 end
 
 function CF.SafeScale(frame)
@@ -730,44 +833,117 @@ function XMB:RestorePosition()
         CF.QueueBarRefresh()
         return
     end
-    self:EnsurePosition()
+    self.growUp = self:ResolveGrowUp()
     local s = CF.ReadNumber(host:GetScale(), 1)
     if not IsFiniteNumber(s) or s <= 0 then
         s = 1
     end
-    local pixel = CF.ParentPixel()
-    local x = CF.SnapToPixel(db.headerLeft, pixel) / s
+    local core = _G.XiusCore
+    CF.BlockLayoutLocal(host)
     host:ClearAllPoints()
-    if self.growUp then
-        host:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, CF.SnapToPixel(db.headerBottom, pixel) / s)
+    if CF.HasHeaderCoords(db) then
+        local pixel = CF.ParentPixel()
+        local x = CF.SnapToPixel(db.headerLeft, pixel) / s
+        local point, y
+        if self.growUp then
+            point = "BOTTOMLEFT"
+            y = CF.SnapToPixel(db.headerBottom, pixel) / s
+        else
+            point = "TOPLEFT"
+            y = CF.SnapToPixel(db.headerTop, pixel) / s
+        end
+        host:SetPoint(point, UIParent, "BOTTOMLEFT", x, y)
+        db.pos = {
+            point = point,
+            relativePoint = "BOTTOMLEFT",
+            x = x,
+            y = y,
+        }
+        CF.MirrorPosition(db)
+        if core and core.Movers and core.Movers.SyncSavedPosition then
+            core.Movers:SyncSavedPosition("Marks", point, "BOTTOMLEFT", x, y)
+        end
+    elseif type(db.pos) == "table" and type(db.pos.point) == "string" and IsFiniteNumber(db.pos.x) and IsFiniteNumber(db.pos.y) then
+        local rel = type(db.pos.relativePoint) == "string" and db.pos.relativePoint or db.pos.point
+        host:SetPoint(db.pos.point, UIParent, rel, db.pos.x, db.pos.y)
+        CF.MirrorPosition(db)
+        if core and core.Movers and core.Movers.SyncSavedPosition then
+            core.Movers:SyncSavedPosition("Marks", db.pos.point, rel, db.pos.x, db.pos.y)
+        end
     else
-        host:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, CF.SnapToPixel(db.headerTop, pixel) / s)
+        -- Nothing saved: centered default relative to UIParent.
+        host:SetPoint("CENTER", UIParent, "CENTER", C.DEFAULT_X / s, C.DEFAULT_Y / s)
+        if core and core.Movers and core.Movers.ClearSavedPosition then
+            core.Movers:ClearSavedPosition("Marks")
+        end
     end
     self.positionApplied = true
     self.positionDirty = nil
 end
 
-function XMB:SavePosition()
+function XMB:SavePosition(anchorPoint, anchorRelPoint, anchorX, anchorY)
     local db, host = self.db, self.host
     if not db or not host then
         return
     end
-    local left, bottom, top = host:GetLeft(), host:GetBottom(), host:GetTop()
-    if not IsFiniteNumber(left) or not IsFiniteNumber(bottom) or not IsFiniteNumber(top) then
-        return
-    end
+    CF.BlockLayoutLocal(host)
+    local left, bottom, top = CF.ReadNumber(host:GetLeft()), CF.ReadNumber(host:GetBottom()), CF.ReadNumber(host:GetTop())
     local s = CF.ReadNumber(host:GetScale(), 1)
     if not IsFiniteNumber(s) or s <= 0 then
         s = 1
     end
-    local span = COLLAPSED_H * s
-    db.headerLeft = CF.ToParentCoord(host, left)
-    if self.growUp then
-        db.headerBottom = CF.ToParentCoord(host, bottom)
-        db.headerTop = db.headerBottom + span
+    if IsFiniteNumber(left) and IsFiniteNumber(bottom) and IsFiniteNumber(top) then
+        local span = COLLAPSED_H * s
+        db.headerLeft = CF.ToParentCoord(host, left)
+        if self.growUp then
+            db.headerBottom = CF.ToParentCoord(host, bottom)
+            db.headerTop = db.headerBottom + span
+        else
+            db.headerTop = CF.ToParentCoord(host, top)
+            db.headerBottom = db.headerTop - span
+        end
+        local growAfter = self:ResolveGrowUp()
+        local pixel = CF.ParentPixel()
+        local savePt = growAfter and "BOTTOMLEFT" or "TOPLEFT"
+        local saveX = CF.SnapToPixel(db.headerLeft, pixel) / s
+        local saveY = CF.SnapToPixel(growAfter and db.headerBottom or db.headerTop, pixel) / s
+        db.pos = {
+            point = savePt,
+            relativePoint = "BOTTOMLEFT",
+            x = saveX,
+            y = saveY,
+        }
+    elseif type(anchorPoint) == "string" and IsFiniteNumber(anchorX) and IsFiniteNumber(anchorY) then
+        db.headerLeft, db.headerBottom, db.headerTop = nil, nil, nil
+        db.pos = {
+            point = anchorPoint,
+            relativePoint = type(anchorRelPoint) == "string" and anchorRelPoint or anchorPoint,
+            x = anchorX,
+            y = anchorY,
+        }
     else
-        db.headerTop = CF.ToParentCoord(host, top)
-        db.headerBottom = db.headerTop - span
+        return
+    end
+    -- Write normalized UIParent coordinates to XiusMarksBarDB, XiusUIDB.marks, active profile, and XiusCore Movers.
+    CF.MirrorPosition(db)
+    local core = _G.XiusCore
+    if core and core.Movers and core.Movers.SyncSavedPosition then
+        core.Movers:SyncSavedPosition("Marks", db.pos.point, db.pos.relativePoint, db.pos.x, db.pos.y)
+    end
+end
+
+function XMB:OnMoverSaved(_, point, relativePoint, x, y)
+    if not self.host or not self.db then
+        return
+    end
+    CF.BlockLayoutLocal(self.host)
+    self:SavePosition(point, relativePoint, x, y)
+    if not CF.CombatLocked() then
+        self.positionDirty = true
+        self:Layout()
+    else
+        self.positionDirty = true
+        CF.QueueBarRefresh()
     end
 end
 
@@ -806,9 +982,14 @@ function CF.SyncMarkWatchEvents()
     end
 end
 
+-- Safe in and out of combat: it only reads frame visibility and repaints textures / db flags.
+-- The real frame state is the source of truth, because the secure [Flag] snippet can open or
+-- close the world drawer during lockdown without any addon code running first.
 function XMB:UpdateActive()
     local showT = CF.FrameShown(self.targetRow)
     local showW = CF.FrameShown(self.worldRow)
+    self.showTargetRow = showT
+    self.showWorldRow = showW
     if showT == self.lastShowT and showW == self.lastShowW then
         CF.SyncMarkWatchEvents()
         return
@@ -817,14 +998,13 @@ function XMB:UpdateActive()
     self.lastShowW = showW
     if self.star then
         self.star.isOn = showT
+        self.star.paintState = nil
         CF.PaintButton(self.star)
     end
     if self.flag then
         self.flag.isOn = showW
+        self.flag.paintState = nil
         CF.PaintButton(self.flag)
-    end
-    if self.rule then
-        self.rule:SetShown(showT or showW)
     end
     if self.db then
         self.db.showTarget = showT
@@ -837,6 +1017,234 @@ function XMB:UpdateActive()
     CF.SyncMarkWatchEvents()
 end
 
+-- Both drawers share one slot against the header and only one is ever open. They are laid out and
+-- anchored here, out of combat, so that opening or closing one in combat never needs a layout call.
+function CF.PrepareDrawer(row, buttons, world, growUp)
+    local host = XMB.host
+    CF.PresentDrawer(row, buttons, world)
+    local width = CF.PackRow(XMB, row, buttons)
+    if world then
+        XMB.worldRowWidth = width
+    else
+        XMB.targetRowWidth = width
+    end
+    local yGap = C.DRAWER_GAP or 2
+    row:ClearAllPoints()
+    if growUp then
+        row:SetPoint("BOTTOMLEFT", host, "TOPLEFT", 0, yGap)
+    else
+        row:SetPoint("TOPLEFT", host, "BOTTOMLEFT", 0, -yGap)
+    end
+    return row.xmbShownCount or 0
+end
+
+function XMB:UpdateDrawer()
+    local host, db = self.host, self.db
+    if not host or not self.targetRow or not self.worldRow then
+        return
+    end
+    if CF.CombatLocked() then
+        CF.QueueBarRefresh()
+        return
+    end
+    local canT = (not db or db.enableTargetMarks ~= false)
+    local canW = (not db or db.enableWorldMarks ~= false)
+    local showT = (self.showTargetRow == true) and canT
+    local showW = (self.showWorldRow == true) and canW
+    if showT and showW then
+        showW = false
+    end
+    local growUp = self:ResolveGrowUp()
+    self.growUp = growUp
+
+    -- Visibility hooks stay quiet while this function rewrites both rows.
+    S.drawerBusy = true
+    local countT = CF.PrepareDrawer(self.targetRow, self.targetButtons, false, growUp)
+    local countW = CF.PrepareDrawer(self.worldRow, self.worldButtons, true, growUp)
+    if countT <= 0 then
+        showT = false
+    end
+    if countW <= 0 then
+        showW = false
+    end
+    if not showT then
+        self.targetRow:Hide()
+    end
+    if not showW then
+        self.worldRow:Hide()
+    end
+    if showT then
+        self.targetRow:Show()
+    end
+    if showW then
+        self.worldRow:Show()
+    end
+    S.drawerBusy = nil
+
+    self.showTargetRow = showT
+    self.showWorldRow = showW
+    self:UpdateActive()
+end
+
+-- Hooked on both drawers (OnShow / OnHide) so the gold highlights follow the real frame state,
+-- including changes made by the secure [Flag] snippet.
+function CF.OnDrawerVisibility()
+    if S.drawerBusy or not XMB.uiReady then
+        return
+    end
+    XMB:UpdateActive()
+end
+
+-- Opens or closes the Raid Marks drawer outside combat; in combat the secure [Star] snippet handles it.
+function CF.SetTargetDrawer(show)
+    local row = XMB.targetRow
+    if not row or not XMB.worldRow then
+        return
+    end
+    local db = XMB.db
+    if show and db and db.enableTargetMarks == false then
+        show = false
+    end
+    if CF.CombatLocked() then
+        XMB:DeferCombat("xmb-drawer-sync", function()
+            CF.SetTargetDrawer(show)
+        end)
+        return
+    end
+    XMB.showTargetRow = show and true or false
+    if show then
+        XMB.showWorldRow = false
+    end
+    XMB:UpdateDrawer()
+end
+
+-- Runs after the secure click on [Star]. Restricted _onclick has already toggled targetRow and closed worldRow.
+function CF.OnStarPostClick(_, button, down)
+    if down then
+        return
+    end
+    if button == "RightButton" then
+        XMB:OpenOptions()
+        return
+    end
+    if button ~= "LeftButton" then
+        return
+    end
+    if not XMB.drawersArmed and not CF.CombatLocked() then
+        XMB.showTargetRow = not CF.FrameShown(XMB.targetRow)
+        XMB.showWorldRow = false
+        XMB:UpdateDrawer()
+        return
+    end
+    XMB:UpdateActive()
+end
+
+-- Runs after the secure click on [Flag]. Restricted _onclick has already toggled worldRow and closed targetRow.
+function CF.OnFlagPostClick(_, button, down)
+    if down then
+        return
+    end
+    if button == "RightButton" then
+        XMB:OpenOptions()
+        return
+    end
+    if button ~= "LeftButton" then
+        return
+    end
+    if not XMB.drawersArmed and not CF.CombatLocked() then
+        XMB.showWorldRow = not CF.FrameShown(XMB.worldRow)
+        XMB.showTargetRow = false
+        XMB:UpdateDrawer()
+        return
+    end
+    XMB:UpdateActive()
+end
+
+-- Restricted snippets: Blizzard's secure environment shows and hides both protected drawers,
+-- so [Flag] and [Star] toggle and switch cleanly during InCombatLockdown().
+CF.FLAG_SNIPPET = [[
+if down or button ~= "LeftButton" then
+  return
+end
+local world = self:GetFrameRef("world")
+local target = self:GetFrameRef("target")
+if not world then
+  return
+end
+if world:IsShown() then
+  world:Hide()
+else
+  if target and target:IsShown() then
+    target:Hide()
+  end
+  world:Show()
+end
+]]
+
+CF.STAR_SNIPPET = [[
+if down or button ~= "LeftButton" then
+  return
+end
+local target = self:GetFrameRef("target")
+local world = self:GetFrameRef("world")
+if not target then
+  return
+end
+if target:IsShown() then
+  target:Hide()
+else
+  if world and world:IsShown() then
+    world:Hide()
+  end
+  target:Show()
+end
+]]
+
+-- Out-of-combat arming pass for the secure drawer toggles (frame refs + restricted _onclick snippets).
+function CF.ArmDrawerHandlers(flag, star, targetRow, worldRow)
+    if not flag or not star or not targetRow or not worldRow then
+        return
+    end
+    if CF.CombatLocked() then
+        XMB:DeferCombat("xmb-arm-drawers", function()
+            CF.ArmDrawerHandlers(flag, star, targetRow, worldRow)
+        end)
+        return
+    end
+    local ok = pcall(function()
+        CF.SetFrameRef(flag, "world", worldRow)
+        CF.SetFrameRef(flag, "target", targetRow)
+        flag:SetAttribute("_onclick", CF.FLAG_SNIPPET)
+        CF.SetFrameRef(star, "target", targetRow)
+        CF.SetFrameRef(star, "world", worldRow)
+        star:SetAttribute("_onclick", CF.STAR_SNIPPET)
+    end)
+    XMB.drawersArmed = ok and true or false
+    XMB.worldToggleArmed = XMB.drawersArmed
+end
+
+function XMB:ToggleDrawer(which)
+    if not self.host or not self.targetRow or not self.worldRow then
+        return
+    end
+    if CF.CombatLocked() then
+        XMB:DeferCombat("xmb-drawer-sync", function()
+            XMB:ToggleDrawer(which)
+        end)
+        return
+    end
+    if which == "target" then
+        CF.SetTargetDrawer(not CF.FrameShown(self.targetRow))
+    elseif which == "world" then
+        self.showTargetRow = false
+        self.showWorldRow = not CF.FrameShown(self.worldRow)
+        self:UpdateDrawer()
+    else
+        self.showTargetRow = false
+        self.showWorldRow = false
+        self:UpdateDrawer()
+    end
+end
 function XMB:RefreshTargetMarks()
     if not self.lastShowT or not self.targetButtons or not CF.FrameShown(self.host) then
         return
@@ -913,7 +1321,7 @@ end
 
 function CF.PackRow(self, row, buttons)
     local shown = 0
-    local xOff = 0
+    local xOff = PAD
     if row and buttons then
         for i = 1, #buttons do
             local btn = buttons[i]
@@ -921,22 +1329,21 @@ function CF.PackRow(self, row, buttons)
                 shown = shown + 1
                 btn:ClearAllPoints()
                 btn:SetPoint("LEFT", row, "LEFT", xOff, 0)
-                xOff = xOff + BTN + GAP
+                xOff = xOff + C.MARK + GAP
             end
         end
     end
     local strip = 0
     if shown > 0 then
-        strip = xOff - GAP
+        strip = (xOff - PAD) - GAP
     end
+    local totalW = strip > 0 and (PAD + strip + PAD) or (self.headerWidth or (PAD + PAD))
+    local totalH = PAD + C.MARK + PAD
     if row then
-        row:SetWidth(strip > 0 and strip or 1)
-        row:SetHeight(BTN)
+        row.xmbShownCount = shown
+        row:SetSize(totalW, totalH)
     end
-    if strip > 0 then
-        return PAD + strip + PAD
-    end
-    return self.headerWidth or (PAD + PAD)
+    return totalW
 end
 
 function XMB:Layout()
@@ -996,10 +1403,11 @@ function XMB:Layout()
 
     local headerChanged = headerSig ~= self.headerSig
     if headerChanged then
-        local panel = host:GetAttribute("panel") or 0
-        if (panel == 1 and not showStar) or (panel == 2 and not showFlag) then
-            host:SetAttribute("panel", 0)
-            self:UpdateActive()
+        if self.showTargetRow and not showStar then
+            self.showTargetRow = false
+        end
+        if self.showWorldRow and not showFlag then
+            self.showWorldRow = false
         end
 
         self.flag:SetShown(showFlag)
@@ -1066,18 +1474,6 @@ function XMB:Layout()
         x = x + GRIP_W
 
         self.headerWidth = x + PAD
-
-        local ruleY = PAD + HEADER_H + floor(ROW_GAP / 2)
-        self.rule:ClearAllPoints()
-        if growUp then
-            self.rule:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", PAD, ruleY)
-            self.rule:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -PAD, ruleY)
-        else
-            self.rule:SetPoint("TOPLEFT", host, "TOPLEFT", PAD, -ruleY)
-            self.rule:SetPoint("TOPRIGHT", host, "TOPRIGHT", -PAD, -ruleY)
-        end
-        self.rule:SetHeight(1)
-
         self.headerSig = headerSig
     end
 
@@ -1115,43 +1511,14 @@ function XMB:Layout()
         self.worldRowWidth = CF.PackRow(self, self.worldRow, self.worldButtons)
     end
 
-    local headerWidth = self.headerWidth or (PAD + ROW_W + PAD)
-    -- SetAttribute is combat-locked elsewhere; only write when the value changes.
-    if host:GetAttribute("headerw") ~= headerWidth then
-        host:SetAttribute("headerw", headerWidth)
-    end
-    if host:GetAttribute("troww") ~= self.targetRowWidth then
-        host:SetAttribute("troww", self.targetRowWidth)
-    end
-    if host:GetAttribute("wroww") ~= self.worldRowWidth then
-        host:SetAttribute("wroww", self.worldRowWidth)
-    end
-    local panel = host:GetAttribute("panel") or 0
-    local width = headerWidth
-    if panel == 1 and self.targetRowWidth > width then
-        width = self.targetRowWidth
-    elseif panel == 2 and self.worldRowWidth > width then
-        width = self.worldRowWidth
+    local width = self.headerWidth or (PAD + ROW_W + PAD)
+    if not IsFiniteNumber(width) or width < PAD + BTN + PAD then
+        width = PAD + ROW_W + PAD
     end
     local height = COLLAPSED_H
-    if panel == 1 or panel == 2 then
-        height = PAD + HEADER_H + ROW_GAP + BTN + PAD
-    end
-    local curW, curH = host:GetWidth(), host:GetHeight()
+    local curW, curH = CF.ReadNumber(host:GetWidth()), CF.ReadNumber(host:GetHeight())
     if curW ~= width or curH ~= height then
         host:SetSize(width, height)
-    end
-
-    -- Mark rows are anchored by the secure handler. Rerun it only when the
-    -- grow direction changes. Header toggles and zone changes do not move them.
-    if growChanged or not self.rowsReady then
-        local growVal = growUp and 1 or 0
-        if growChanged and host:GetAttribute("growup") ~= growVal then
-            host:SetAttribute("growup", growVal)
-        end
-        self.relayoutCount = (self.relayoutCount or 0) + 1
-        host:SetAttribute("relayout", self.relayoutCount)
-        self.rowsReady = true
     end
 
     if self.positionDirty or growChanged or not self.positionApplied then
@@ -1159,7 +1526,7 @@ function XMB:Layout()
     end
 
     self:UpdateGrip()
-    self:UpdateActive()
+    self:UpdateDrawer()
 end
 
 function XMB:ApplyScale()
@@ -1245,6 +1612,16 @@ function CF.ShouldShowForGroupRule(db)
         local leader = CF.KnownLeader()
         return leader ~= false
     end
+    if _G.XiusCore and _G.XiusCore.UseService then
+        local rb = XMB.rosterBus
+        if rb == nil then
+            rb = _G.XiusCore:UseService("RosterBus") or false
+            XMB.rosterBus = rb
+        end
+        if rb and rb.IsInGroup and rb:IsInGroup() then
+            return true
+        end
+    end
     local inGroup = CF.SafeGroupFlag(IsInGroup)
     if inGroup == true then
         return true
@@ -1263,23 +1640,21 @@ function CF.ShouldShowForGroupRule(db)
     return false
 end
 
-function CF.SetSecureShown(frame, shown)
-    if not frame or CF.CombatLocked() then
-        return false
+-- Strata, clamp, and alpha are plain frame state; Show is the only call WoW blocks in lockdown.
+function CF.ApplyHostLook(host)
+    if host:GetFrameStrata() ~= C.STRATA then
+        host:SetFrameStrata(C.STRATA)
     end
-    if shown then
-        if type(frame.Show) == "function" then
-            frame:Show()
-        end
-    elseif type(frame.Hide) == "function" then
-        frame:Hide()
+    host:SetClampedToScreen(true)
+    if CF.ReadNumber(host:GetAlpha(), 1) < 1 then
+        host:SetAlpha(1)
     end
-    return true
 end
 
 function XMB:ApplyVisibility()
     local host = self.host
-    if not host or not self.uiReady then
+    if not host then
+        -- Only reachable before CreateUI finishes; CreateUI ends by calling ApplyVisibility.
         return
     end
     if CF.CombatLocked() then
@@ -1290,11 +1665,21 @@ function XMB:ApplyVisibility()
     if self.appliedShown == show and CF.FrameShown(host) == show then
         return
     end
-    if not CF.SetSecureShown(host, show) then
-        CF.QueueBarRefresh()
+    self.appliedShown = show
+    if not show then
+        host:Hide()
+        CF.SyncMarkWatchEvents()
         return
     end
-    self.appliedShown = show
+    CF.ApplyHostLook(host)
+    CF.BlockLayoutLocal(host)
+    if not self.positionApplied or self.positionDirty then
+        self:RestorePosition()
+    end
+    host:Show()
+    -- Drop the layout caches so Layout re-runs SetShown/Show on every enabled button.
+    self.headerSig, self.targetRowSig, self.worldRowSig = nil, nil, nil
+    self:Layout()
     CF.SyncMarkWatchEvents()
 end
 
@@ -1351,7 +1736,9 @@ function XMB:ApplySettings()
     if CF.CombatLocked() then
         self.appliedShown = nil
         CF.QueueBarRefresh()
-        self:Print("Saved. The bar will update when combat ends.")
+        if S.loginSettled then
+            self:Print("Saved. The bar will update when combat ends.")
+        end
         return
     end
     self:ApplyScale()
@@ -1364,35 +1751,121 @@ function XMB:SetRows(showTarget, showWorld)
         return
     end
     if CF.CombatLocked() then
-        self:Print("Leave combat to show or hide the marks from a command.")
+        XMB:DeferCombat("xmb-set-rows", function()
+            XMB:SetRows(showTarget, showWorld)
+        end)
         return
     end
-    local panel = 0
-    if showTarget then
-        panel = 1
-    elseif showWorld then
-        panel = 2
-    end
-    if self.host:GetAttribute("panel") ~= panel then
-        self.host:SetAttribute("panel", panel)
-    end
-    self:UpdateActive()
+    self.showTargetRow = showTarget and true or false
+    self.showWorldRow = showWorld and true or false
+    self:UpdateDrawer()
 end
 
 function XMB:ResetPosition()
     if not self.db or not self.host then
-        return
+        return false
     end
     if CF.CombatLocked() then
         self:Print("Leave combat to reset the position.")
-        return
+        return false
     end
-    self.db.headerLeft = nil
-    self.db.headerBottom = nil
-    self.db.headerTop = nil
+    local s = CF.ReadNumber(self.host:GetScale(), 1)
+    if not IsFiniteNumber(s) or s <= 0 then
+        s = 1
+    end
+    self.db.headerLeft, self.db.headerBottom, self.db.headerTop = nil, nil, nil
+    self.db.pos = {
+        point = "CENTER",
+        relativePoint = "CENTER",
+        x = C.DEFAULT_X / s,
+        y = C.DEFAULT_Y / s,
+    }
+    CF.BlockLayoutLocal(self.host)
+    CF.MirrorPosition(self.db)
+    local core = _G.XiusCore
+    if core and core.Movers and core.Movers.SyncSavedPosition then
+        core.Movers:SyncSavedPosition("Marks", "CENTER", "CENTER", self.db.pos.x, self.db.pos.y)
+    end
     self.positionDirty = true
     self:Layout()
-    self:Print("Bar moved back above the action bar.")
+    self:Print("Bar re-centered on screen.")
+    return true
+end
+
+function CF.Call(frame, method)
+    local fn = frame and frame[method]
+    if type(fn) ~= "function" then
+        return nil
+    end
+    local ok, a, b, c, d = pcall(fn, frame)
+    if not ok then
+        return nil
+    end
+    return a, b, c, d
+end
+
+function CF.Num(value)
+    if not IsFiniteNumber(value) then
+        return "nil"
+    end
+    return format("%.1f", value)
+end
+
+-- Raw frame state straight from the WoW API, so visibility is verifiable in chat.
+function CF.ReportStatus()
+    local host, db = XMB.host, XMB.db
+    if not host then
+        XMB:Print("XiusMarksBarFrame does not exist (build failed). See the error printed at login.")
+        return
+    end
+    local w, h = CF.Call(host, "GetSize")
+    local l, b, rw, rh = CF.Call(host, "GetRect")
+    XMB:Print(format("IsShown()=%s  IsVisible()=%s  GetEffectiveAlpha()=%s  GetFrameStrata()=%s  level=%s",
+        tostring(CF.Call(host, "IsShown")),
+        tostring(CF.Call(host, "IsVisible")),
+        CF.Num(CF.Call(host, "GetEffectiveAlpha")),
+        tostring(CF.Call(host, "GetFrameStrata")),
+        tostring(CF.Call(host, "GetFrameLevel"))))
+    XMB:Print(format("GetSize()=%s x %s  GetRect()=left %s, bottom %s, %s x %s  scale=%s",
+        CF.Num(w), CF.Num(h), CF.Num(l), CF.Num(b), CF.Num(rw), CF.Num(rh),
+        CF.Num(CF.Call(host, "GetEffectiveScale"))))
+    local uiW, uiH = CF.UISize()
+    XMB:Print(format("UIParent %s x %s (shown=%s)  enabled=%s  visibility=%s  combat lockdown=%s",
+        CF.Num(uiW), CF.Num(uiH), tostring(CF.Call(UIParent, "IsShown")),
+        tostring(db and db.enabled), tostring(db and db.visibility), tostring(CF.CombatLocked())))
+end
+
+-- /xmarks show: enable the bar, make it visible solo, build it if needed, and report where it is.
+function XMB:ForceShow()
+    if not self.db then
+        self:InitDB()
+    end
+    local db = self.db
+    db.enabled = true
+    if db.visibility ~= "always" or db.onlyInGroup then
+        db.visibility = "always"
+        db.onlyInGroup = false
+        self:Print("Visibility set to Always.")
+    end
+    local Lib = _G.XiusCoreSettingsLib
+    if Lib and type(Lib.RefreshPage) == "function" then
+        pcall(Lib.RefreshPage, Lib)
+    end
+    self.appliedShown = nil
+    self.positionDirty = true
+    if not (self.host and self.uiReady) and CF.CreateBar() ~= "ready" then
+        CF.ReportStatus()
+        return
+    end
+    if CF.CombatLocked() then
+        CF.QueueBarRefresh()
+        self:Print("Combat lockdown is active, and WoW refuses to show secure frames until it ends. The bar shows then.")
+        CF.ReportStatus()
+        return
+    end
+    self:ApplyScale()
+    self:ApplyVisibility()
+    CF.ReportStatus()
 end
 
 function XMB:StartMove()
@@ -1408,6 +1881,10 @@ function XMB:StartMove()
     end
     self.moving = true
     self.host:StartMoving()
+    local core = _G.XiusCore
+    if core and core.framesUnlocked and core.Movers and core.Movers.BeginDragKey then
+        core.Movers:BeginDragKey("Marks")
+    end
 end
 
 function XMB:StopMove()
@@ -1417,10 +1894,12 @@ function XMB:StopMove()
     self.moving = false
     local host = self.host
     pcall(host.StopMovingOrSizing, host)
-    if not CF.CombatLocked() then
-        pcall(host.SetUserPlaced, host, false)
-    end
+    CF.BlockLayoutLocal(host)
     CF.HideTip()
+    local core = _G.XiusCore
+    if core and core.framesUnlocked and core.Movers and core.Movers.EndDragKey then
+        core.Movers:EndDragKey("Marks")
+    end
     self:SavePosition()
     self.positionDirty = true
     if CF.CombatLocked() then
@@ -1428,10 +1907,6 @@ function XMB:StopMove()
         return
     end
     self:Layout()
-end
-
-function CF.RowActiveChanged()
-    XMB:UpdateActive()
 end
 
 function CF.OnRightClickOpenOptions(_, button)
@@ -1451,6 +1926,8 @@ function XMB:CreateUI()
     end
 
     local db = self.db
+    -- Secure attribute writes collected here run at the end of the build (or after lockdown).
+    local arm = {}
 
     -- Reuse a named frame from a prior failed attempt; never show until buttons are ready.
     local host = _G.XiusMarksBarFrame
@@ -1464,116 +1941,139 @@ function XMB:CreateUI()
         return
     end
     if not host then
-        host = CreateFrame("Frame", "XiusMarksBarFrame", UIParent, "SecureHandlerAttributeTemplate")
+        local tpl = BackdropTemplateMixin and "SecureHandlerClickTemplate,BackdropTemplate" or "SecureHandlerClickTemplate"
+        local okHost, f = pcall(CreateFrame, "Button", "XiusMarksBarFrame", UIParent, tpl)
+        if okHost and f then
+            host = f
+        else
+            local okSecure, sf = pcall(CreateFrame, "Button", "XiusMarksBarFrame", UIParent, "SecureHandlerClickTemplate")
+            if okSecure and sf then
+                host = sf
+            else
+                host = CreateFrame("Button", "XiusMarksBarFrame", UIParent)
+            end
+        end
     end
     host:Hide()
     host:SetSize(300, COLLAPSED_H)
-    host:ClearAllPoints()
-    host:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 200)
-    host:SetFrameStrata("MEDIUM")
+    CF.BlockLayoutLocal(host)
+    host:SetFrameStrata(C.STRATA)
     host:SetFrameLevel(20)
     host:SetClampedToScreen(true)
+    host:SetAlpha(1)
     host:SetMovable(true)
-    host:EnableMouse(false)
+    host:EnableMouse(true)
+    host:RegisterForClicks("LeftButtonUp")
+    host:RegisterForDrag("LeftButton")
+    host:SetScript("OnDragStart", function()
+        XMB:StartMove()
+    end)
+    host:SetScript("OnDragStop", function()
+        XMB:StopMove()
+    end)
+    -- Shift + Double Left-Click on the bar chrome uses a restricted OnDoubleClick wrap when armed;
+    -- insecure fallback applies only when unwrapped and outside combat lockdown.
+    if not host.xmbFlywheelClickHooked then
+        host:HookScript("OnMouseUp", function(_, button)
+            if button ~= "LeftButton" or XMB.moving or host.xmbBarFlywheelWrapped or CF.CombatLocked() then
+                return
+            end
+            if XMB.NoteFlywheelClick then
+                XMB:NoteFlywheelClick("world")
+            end
+        end)
+        host.xmbFlywheelClickHooked = true
+    end
     -- self.host stays nil until every header/mark button is armed (avoids empty backdrop stall).
 
-    local core = _G.XiusCore
-    if core and type(core.RegisterMover) == "function" then
-        core:RegisterMover("Marks", host, "Marks Bar", function(unlocked)
-            XMB:SetLocked(not unlocked)
-        end)
-    end
+    CF.ApplyCardChrome(host)
 
-    if not host.xmbChrome then
-        local bg = host:CreateTexture(nil, "BACKGROUND", nil, -8)
-        bg:SetAllPoints()
-        bg:SetColorTexture(COLOR.cardBg[1], COLOR.cardBg[2], COLOR.cardBg[3], COLOR.cardBg[4])
-        CF.MakeEdges(host, "BORDER", COLOR.cardEdge[1], COLOR.cardEdge[2], COLOR.cardEdge[3], COLOR.cardEdge[4], false)
-
-        local rule = host:CreateTexture(nil, "BORDER")
-        rule:SetColorTexture(COLOR.rule[1], COLOR.rule[2], COLOR.rule[3], COLOR.rule[4])
-        rule:Hide()
-        self.rule = rule
-        host.xmbChrome = true
-    elseif not self.rule then
-        local rule = host:CreateTexture(nil, "BORDER")
-        rule:SetColorTexture(COLOR.rule[1], COLOR.rule[2], COLOR.rule[3], COLOR.rule[4])
-        rule:Hide()
-        self.rule = rule
-    end
-
+    local headerLevel = (host:GetFrameLevel() or 20) + 4
+    -- [Flag] is a secure click handler. Its restricted _onclick snippet (armed at load) toggles the
+    -- protected world drawer, so the drawer opens and closes inside InCombatLockdown().
+    -- Do not SetScript("OnClick") on it: that would replace the secure handler.
     local flag = CF.MakeButton(host, "XiusMB_Flag", "SecureHandlerClickTemplate")
+    flag:SetFrameLevel(headerLevel)
     CF.AddIcon(flag, "Interface\\Icons\\INV_BannerPVP_02", BTN - 6)
     flag.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     flag:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    flag:SetFrameRef("host", host)
-    flag:SetAttribute("_onclick", [[
-if button == "RightButton" then
-  return
-end
-]] .. TOGGLE_WORLD)
-    -- PostClick runs after the secure click finishes, so combat toggles stay untainted.
-    if not flag.xmbPostHooked then
-        flag:HookScript("PostClick", CF.OnRightClickOpenOptions)
-        flag.xmbPostHooked = true
+    if not flag.xmbDrawerHooked then
+        flag:HookScript("PostClick", CF.OnFlagPostClick)
+        flag.xmbDrawerHooked = true
     end
-    CF.BindHover(flag, "World marks", "Click to show or hide ground markers. Right-click for options.")
+    CF.BindHover(flag, "World marks", "Click to open or close world markers. Right-click for options.")
     self.flag = flag
 
+    -- [Star] opens the plain Raid Marks drawer from a non-secure PostClick. It is a secure handler
+    -- only so a script wrap can close the protected world drawer first (works in combat).
     local star = CF.MakeButton(host, "XiusMB_Star", "SecureHandlerClickTemplate")
-    CF.AddIcon(star, MARK_TEXTURES[1], BTN - 6)
+    star:SetFrameLevel(headerLevel)
+    CF.AddIcon(star, "Interface\\TargetingFrame\\UI-RaidTargetingIcons", BTN - 4)
+    CF.ApplyRaidIcon(star.icon, 1)
+    star.icon:SetSize(BTN - 4, BTN - 4)
     star:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    star:SetFrameRef("host", host)
-    star:SetAttribute("_onclick", [[
-if button == "RightButton" then
-  return
-end
-]] .. TOGGLE_TARGET)
-    if not star.xmbPostHooked then
-        star:HookScript("PostClick", CF.OnRightClickOpenOptions)
-        star.xmbPostHooked = true
+    if not star.xmbDrawerHooked then
+        star:HookScript("PostClick", CF.OnStarPostClick)
+        star.xmbDrawerHooked = true
     end
-    CF.BindHover(star, "Target marks", "Click to show or hide target markers. Right-click for options.")
+    CF.BindHover(star, "Target marks", "Click to open or close raid target marks. Right-click for options.")
     self.star = star
 
+    -- Pull / ready / role: forever forbids DoCountdown / DoReadyCheck / InitiateRolePoll from addon
+    -- Lua (ADDON_ACTION_FORBIDDEN UNKNOWN). Every click goes through a pre-armed secure macro.
     self.pulls = {}
     for i = 1, #PULL_TIMES do
         local sec = PULL_TIMES[i]
-        local btn = CF.MakeButton(host, nil, nil, NUM_W)
+        local btn = CF.MakeButton(host, "XiusMB_Pull" .. sec, "SecureActionButtonTemplate", NUM_W)
+        btn:SetFrameLevel(headerLevel)
         CF.AddLabel(btn, tostring(sec), COLOR.text)
-        btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        btn:SetScript("OnClick", function(_, button)
-            CF.DoPull(sec, button)
-        end)
         btn.seconds = sec
-        CF.BindHover(btn, "Pull in " .. sec .. " seconds", "Left-click starts a countdown. Click again or right-click to cancel.")
+        arm[#arm + 1] = function()
+            CF.ArmMacro(btn, "/countdown " .. sec, "/countdown 0")
+        end
+        if not btn.xmbPermHooked then
+            btn:HookScript("PostClick", function(_, button, down)
+                if not down and button == "LeftButton" then
+                    XMB:NotifyGroupActionRequirement("Pull timers in a raid")
+                end
+            end)
+            btn.xmbPermHooked = true
+        end
+        CF.BindHover(btn, "Pull in " .. sec .. " seconds", "Left-click starts a countdown. Right-click cancels.")
         self.pulls[#self.pulls + 1] = btn
     end
 
     local ready = CF.MakeButton(host, "XiusMB_Ready", "SecureActionButtonTemplate", RC_W)
+    ready:SetFrameLevel(headerLevel)
     CF.AddLabel(ready, "RC", COLOR.good)
-    ready:RegisterForClicks("AnyUp", "AnyDown")
-    ready:SetAttribute("useOnKeyDown", false)
-    ready:SetAttribute("type", "macro")
-    ready:SetAttribute("macrotext", "/readycheck")
-    ready:SetAttribute("type1", "macro")
-    ready:SetAttribute("*type1", "macro")
-    ready:SetAttribute("macrotext1", "/readycheck")
-    ready:SetAttribute("*macrotext1", "/readycheck")
+    arm[#arm + 1] = function()
+        CF.ArmMacro(ready, "/readycheck")
+    end
+    if not ready.xmbPermHooked then
+        ready:HookScript("PostClick", function(_, button, down)
+            if not down and button == "LeftButton" then
+                XMB:NotifyGroupActionRequirement("Ready check")
+            end
+        end)
+        ready.xmbPermHooked = true
+    end
     CF.BindHover(ready, "Ready check", "Asks the group if they are ready. Leader or assistant only.")
     self.ready = ready
 
-    -- Secure macro avoids protected InitiateRolePoll taint / combat blocks.
     local role = CF.MakeButton(host, "XiusMB_Role", "SecureActionButtonTemplate", ROLE_W)
+    role:SetFrameLevel(headerLevel)
     CF.AddLabel(role, "R", COLOR.role)
-    role:RegisterForClicks("AnyUp", "AnyDown")
-    role:SetAttribute("useOnKeyDown", false)
-    role:SetAttribute("type", "macro")
-    role:SetAttribute("macrotext", "/rolepoll")
-    role:SetAttribute("type1", "macro")
-    role:SetAttribute("*type1", "macro")
-    role:SetAttribute("macrotext1", "/rolepoll")
-    role:SetAttribute("*macrotext1", "/rolepoll")
+    arm[#arm + 1] = function()
+        CF.ArmMacro(role, "/rolecheck")
+    end
+    if not role.xmbPermHooked then
+        role:HookScript("PostClick", function(_, button, down)
+            if not down and button == "LeftButton" then
+                XMB:NotifyGroupActionRequirement("Role check")
+            end
+        end)
+        role.xmbPermHooked = true
+    end
     CF.BindHover(role, "Role check", "Asks everyone to pick a role.")
     self.role = role
 
@@ -1588,6 +2088,14 @@ end
     grip.b1 = GripBar(-1)
     grip.b2 = GripBar(2)
     grip:RegisterForDrag("LeftButton")
+    grip:SetScript("OnMouseDown", function(_, button)
+        if button == "LeftButton" then
+            local core = _G.XiusCore
+            if core and core.framesUnlocked and core.Movers and core.Movers.SelectKey then
+                core.Movers:SelectKey("Marks")
+            end
+        end
+    end)
     grip:SetScript("OnDragStart", function()
         XMB:StartMove()
     end)
@@ -1602,7 +2110,7 @@ end
     grip:SetScript("OnMouseUp", CF.OnRightClickOpenOptions)
     grip:SetScript("OnEnter", function(self)
         if XMB.db and XMB.db.isLocked then
-            CF.ShowTip(self, "Locked", "Unlock the bar from /xmark.")
+            CF.ShowTip(self, "Locked", "Unlock the bar from /xmarks unlock.")
         else
             CF.ShowTip(self, "Move", "Drag to move the bar. Right-click for options.")
             self.paintLocked = nil
@@ -1616,183 +2124,259 @@ end
     end)
     self.grip = grip
 
-    local function MakeRow(name)
-        local row = CreateFrame("Frame", name, host)
-        row:SetSize(ROW_W, BTN)
-        row:EnableMouse(false)
+    -- The Raid Marks drawer is a plain frame. The World Flags drawer carries SecureFrameTemplate so
+    -- it is protected and the restricted [Flag] / [Star] snippets are allowed to show and hide it.
+    local function MakeRow(name, secure)
+        local tpl = BackdropTemplateMixin and "BackdropTemplate" or nil
+        if secure then
+            tpl = tpl and ("SecureFrameTemplate," .. tpl) or "SecureFrameTemplate"
+        end
+        local okRow, row = pcall(CreateFrame, "Frame", name, host, tpl)
+        if not okRow or not row then
+            row = CreateFrame("Frame", name, host, secure and "SecureFrameTemplate" or nil)
+        end
+        row:SetSize(PAD + C.ROW_W + PAD, PAD + C.MARK + PAD)
+        row:SetFrameStrata(C.STRATA)
+        row:SetFrameLevel((host:GetFrameLevel() or 20) + 2)
+        row:EnableMouse(true)
+        CF.ApplyCardChrome(row)
         row:Hide()
-        row:SetScript("OnShow", CF.RowActiveChanged)
-        row:SetScript("OnHide", CF.RowActiveChanged)
         return row
     end
 
-    local targetRow = MakeRow("XiusMB_TargetRow")
-    local worldRow = MakeRow("XiusMB_WorldRow")
+    local targetRow = MakeRow("XiusMB_TargetRow", true)
+    local worldRow = MakeRow("XiusMB_WorldRow", true)
     self.targetRow = targetRow
     self.worldRow = worldRow
+    -- Non-secure hooks keep the gold highlights on [Flag] / [Star] in sync with the real frame state.
+    if not targetRow.xmbDrawerHooked then
+        targetRow:HookScript("OnShow", CF.OnDrawerVisibility)
+        targetRow:HookScript("OnHide", CF.OnDrawerVisibility)
+        targetRow.xmbDrawerHooked = true
+    end
+    if not worldRow.xmbDrawerHooked then
+        worldRow:HookScript("OnShow", CF.OnDrawerVisibility)
+        worldRow:HookScript("OnHide", CF.OnDrawerVisibility)
+        worldRow.xmbDrawerHooked = true
+    end
     self.targetButtons = {}
     self.worldButtons = {}
 
     local function PlaceInRow(row, btn, index)
         btn:ClearAllPoints()
-        btn:SetPoint("LEFT", row, "LEFT", (index - 1) * (BTN + GAP), 0)
+        btn:SetPoint("LEFT", row, "LEFT", PAD + (index - 1) * (C.MARK + GAP), 0)
     end
 
-    -- SetRaidTarget is protected. Left click toggles that icon. Right click and the clear button always remove it.
+    -- Target marks use /tm macros (never SetRaidTarget from addon Lua). Parent row stays a plain
+    -- Frame so Show/Hide still works in combat; these secure children are never shown/hidden alone.
+    local function ArmRaidTargetNow(btn, marker, clearOnRight)
+        if marker and marker > 0 then
+            local place = "/tm " .. marker
+            CF.ArmMacro(btn, place, clearOnRight and "/tm 0" or nil)
+        else
+            CF.ArmMacro(btn, "/tm 0")
+        end
+    end
     local function ArmRaidTarget(btn, marker, clearOnRight)
-        btn:RegisterForClicks("AnyUp", "AnyDown")
-        btn:SetAttribute("useOnKeyDown", false)
-        btn:SetAttribute("checkselfcast", false)
-        btn:SetAttribute("checkfocuscast", false)
-        btn:SetAttribute("type", "raidtarget")
-        btn:SetAttribute("type1", "raidtarget")
-        btn:SetAttribute("*type1", "raidtarget")
-        btn:SetAttribute("unit", "target")
-        btn:SetAttribute("unit1", "target")
-        btn:SetAttribute("*unit1", "target")
-        local action = marker == 0 and "clear" or "toggle"
-        btn:SetAttribute("marker", marker)
-        btn:SetAttribute("marker1", marker)
-        btn:SetAttribute("*marker1", marker)
-        btn:SetAttribute("action", action)
-        btn:SetAttribute("action1", action)
-        btn:SetAttribute("*action1", action)
-        if clearOnRight then
-            btn:SetAttribute("type2", "raidtarget")
-            btn:SetAttribute("*type2", "raidtarget")
-            btn:SetAttribute("unit2", "target")
-            btn:SetAttribute("*unit2", "target")
-            btn:SetAttribute("marker2", 0)
-            btn:SetAttribute("*marker2", 0)
-            btn:SetAttribute("action2", "clear")
-            btn:SetAttribute("*action2", "clear")
+        btn.markIndex = marker
+        arm[#arm + 1] = function()
+            ArmRaidTargetNow(btn, marker, clearOnRight)
         end
     end
 
     for i = 1, 8 do
-        local btn = CF.MakeButton(targetRow, "XiusMB_TM" .. i, "SecureActionButtonTemplate")
-        btn.markIndex = i
+        local btn = CF.MakeButton(targetRow, "XiusMB_TM" .. i, "SecureActionButtonTemplate", C.MARK)
+        btn:SetFrameLevel((targetRow:GetFrameLevel() or 1) + 2)
         ArmRaidTarget(btn, i, true)
-        CF.AddIcon(btn, MARK_TEXTURES[i])
+        CF.AddIcon(btn, MARK_TEXTURES[i], C.ICON)
+        CF.ApplyRaidIcon(btn.icon, i)
         PlaceInRow(targetRow, btn, i)
         self.targetButtons[#self.targetButtons + 1] = btn
-        CF.BindHover(btn, MARK_NAMES[i], "Left click marks your target. Click the same mark again to remove it. Right click clears it.")
+        CF.BindHover(btn, MARK_NAMES[i], "Left click marks your target. Right click clears it.")
     end
 
-    local clearTarget = CF.MakeButton(targetRow, "XiusMB_TClear", "SecureActionButtonTemplate")
+    local clearTarget = CF.MakeButton(targetRow, "XiusMB_TClear", "SecureActionButtonTemplate", C.MARK)
+    clearTarget:SetFrameLevel((targetRow:GetFrameLevel() or 22) + 2)
     ArmRaidTarget(clearTarget, 0, false)
     self.targetButtons[#self.targetButtons + 1] = clearTarget
-    CF.AddIcon(clearTarget, "Interface\\Buttons\\UI-GroupLoot-Pass-Up")
+    CF.AddIcon(clearTarget, "Interface\\Buttons\\UI-GroupLoot-Pass-Up", C.ICON)
     PlaceInRow(targetRow, clearTarget, 9)
     CF.BindHover(clearTarget, "Clear target mark", "Removes the mark from your current target.")
 
-    -- World marks stay on the secure worldmarker action. Left toggles, right clears that flare.
-    local function ArmWorldMarker(btn, marker, clearOnRight)
-        btn:RegisterForClicks("AnyUp", "AnyDown")
-        btn:SetAttribute("useOnKeyDown", false)
-        btn:SetAttribute("checkselfcast", false)
-        btn:SetAttribute("checkfocuscast", false)
-        btn:SetAttribute("type", "worldmarker")
-        btn:SetAttribute("type1", "worldmarker")
-        btn:SetAttribute("*type1", "worldmarker")
+    -- Forever 16001 forbids PlaceRaidMarker / ClearRaidMarker from addon Lua (ADDON_ACTION_FORBIDDEN
+    -- UNKNOWN). The secure "worldmarker" action type ends up in that same path, so world flags use
+    -- pre-armed /wm and /cwm macros instead. Attributes are written once at load (never in combat).
+    -- Forever clears every ground flare with "/cwm all" (not "/cwm 0", which the client ignores).
+    -- Place at the cursor so dungeon/party flares land where you click.
+    local function ArmWorldMarkerNow(btn, marker, clearOnRight)
         if marker and marker > 0 then
-            btn:SetAttribute("marker", marker)
-            btn:SetAttribute("marker1", marker)
-            btn:SetAttribute("*marker1", marker)
-            btn:SetAttribute("action", "toggle")
-            btn:SetAttribute("action1", "toggle")
-            btn:SetAttribute("*action1", "toggle")
-            if clearOnRight then
-                btn:SetAttribute("type2", "worldmarker")
-                btn:SetAttribute("*type2", "worldmarker")
-                btn:SetAttribute("marker2", marker)
-                btn:SetAttribute("*marker2", marker)
-                btn:SetAttribute("action2", "clear")
-                btn:SetAttribute("*action2", "clear")
-            end
             btn.xmbWorldMarker = marker
+            CF.ArmMacro(
+                btn,
+                "/wm [@cursor] " .. marker,
+                clearOnRight and ("/cwm " .. marker) or nil
+            )
         else
-            btn:SetAttribute("action", "clear")
-            btn:SetAttribute("action1", "clear")
-            btn:SetAttribute("*action1", "clear")
+            CF.ArmMacro(btn, "/cwm all")
+        end
+    end
+    local function ArmWorldMarker(btn, marker, clearOnRight)
+        if marker and marker > 0 then
+            btn.xmbWorldMarker = marker
+        end
+        arm[#arm + 1] = function()
+            ArmWorldMarkerNow(btn, marker, clearOnRight)
         end
     end
 
     for i = 1, 8 do
-        local btn = CF.MakeButton(worldRow, "XiusMB_WM" .. i, "SecureActionButtonTemplate")
+        local btn = CF.MakeButton(worldRow, "XiusMB_WM" .. i, "SecureActionButtonTemplate", C.MARK)
+        btn:SetFrameLevel((worldRow:GetFrameLevel() or 1) + 2)
         ArmWorldMarker(btn, i, true)
-        CF.AddIcon(btn, MARK_TEXTURES[WORLD_ICON[i]])
-        local flare = btn:CreateTexture(nil, "OVERLAY")
-        flare:SetTexture("Interface\\RaidFrame\\Raid-WorldPing")
-        flare:SetSize(10, 10)
-        flare:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
+        CF.AddIcon(btn, MARK_TEXTURES[WORLD_ICON[i]], C.ICON)
+        CF.ApplyRaidIcon(btn.icon, WORLD_ICON[i])
+        local flare = btn.flare
+        if not flare then
+            flare = btn:CreateTexture(nil, "OVERLAY")
+            flare:SetTexture("Interface\\RaidFrame\\Raid-WorldPing")
+            flare:SetSize(11, 11)
+            flare:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
+            btn.flare = flare
+        end
+        flare:Show()
+        if not btn.xmbWorldNoticeHooked then
+            btn:HookScript("PostClick", function(_, button, down)
+                if not down and button == "LeftButton" then
+                    XMB:NotifyWorldMarkerRequirement()
+                end
+            end)
+            btn.xmbWorldNoticeHooked = true
+        end
         PlaceInRow(worldRow, btn, i)
         self.worldButtons[#self.worldButtons + 1] = btn
         CF.BindHover(btn, WORLD_NAMES[i], "Left click places or removes the world marker. Right click removes it.")
     end
 
-    local clearWorld = CF.MakeButton(worldRow, "XiusMB_WClear", "SecureActionButtonTemplate")
+    local clearWorld = CF.MakeButton(worldRow, "XiusMB_WClear", "SecureActionButtonTemplate", C.MARK)
+    clearWorld:SetFrameLevel((worldRow:GetFrameLevel() or 24) + 2)
     ArmWorldMarker(clearWorld, 0, false)
-    CF.AddIcon(clearWorld, "Interface\\Buttons\\UI-GroupLoot-Pass-Up")
+    if not clearWorld.xmbWorldNoticeHooked then
+        clearWorld:HookScript("PostClick", function(_, button, down)
+            if not down and button == "LeftButton" then
+                XMB:NotifyWorldMarkerRequirement()
+            end
+        end)
+        clearWorld.xmbWorldNoticeHooked = true
+    end
+    CF.AddIcon(clearWorld, "Interface\\Buttons\\UI-GroupLoot-Pass-Up", C.ICON)
     PlaceInRow(worldRow, clearWorld, 9)
     self.worldButtons[#self.worldButtons + 1] = clearWorld
     CF.BindHover(clearWorld, "Clear world marks", "Removes every world marker.")
 
-    if not self.keybindButtonsCreated then
-        self.keybindButtonsCreated = true
-        local function MakeKeyButton(name)
-            local btn = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
-            btn:SetSize(1, 1)
-            btn:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
-            btn:SetAlpha(0)
-            btn:EnableMouse(false)
-            btn:Show()
-            return btn
-        end
-        for i = 1, 8 do
-            local tBtn = MakeKeyButton("XiusMB_Key_TM" .. i)
-            ArmRaidTarget(tBtn, i, false)
-            local wBtn = MakeKeyButton("XiusMB_Key_WM" .. i)
-            ArmWorldMarker(wBtn, i, false)
-        end
-        local tClearKey = MakeKeyButton("XiusMB_Key_TClear")
-        ArmRaidTarget(tClearKey, 0, false)
-        local wClearKey = MakeKeyButton("XiusMB_Key_WClear")
-        ArmWorldMarker(wClearKey, 0, false)
+    -- Target and world drawers both use SecureFrameTemplate with SecureActionButtonTemplate
+    -- children so [Star] and [Flag] toggle and switch cleanly during InCombatLockdown().
+    arm[#arm + 1] = function()
+        CF.ArmDrawerHandlers(flag, star, targetRow, worldRow)
     end
 
-    host:SetFrameRef("trow", targetRow)
-    host:SetFrameRef("wrow", worldRow)
-    self.growUp = self:ResolveGrowUp()
-    host:SetAttribute("pad", PAD)
-    host:SetAttribute("headerh", HEADER_H)
-    host:SetAttribute("rowh", BTN)
-    host:SetAttribute("rowgap", ROW_GAP)
-    host:SetAttribute("growup", self.growUp and 1 or 0)
-    host:SetAttribute("_onattributechanged", HOST_SNIPPET)
-    local panel = 0
-    if db.showTarget then
-        panel = 1
-    elseif db.showWorld then
-        panel = 2
+    -- Hidden 1x1 secure buttons for key bindings: created and armed in the arming pass.
+    if not self.keybindButtonsCreated then
+        arm[#arm + 1] = function()
+            if XMB.keybindButtonsCreated then
+                return
+            end
+            XMB.keybindButtonsCreated = true
+            local function MakeKeyButton(name)
+                local btn = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
+                btn:SetSize(1, 1)
+                btn:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+                btn:SetAlpha(0)
+                btn:EnableMouse(false)
+                btn:Show()
+                return btn
+            end
+            for i = 1, 8 do
+                ArmRaidTargetNow(MakeKeyButton("XiusMB_Key_TM" .. i), i, false)
+                ArmWorldMarkerNow(MakeKeyButton("XiusMB_Key_WM" .. i), i, false)
+            end
+            ArmRaidTargetNow(MakeKeyButton("XiusMB_Key_TClear"), 0, false)
+            ArmWorldMarkerNow(MakeKeyButton("XiusMB_Key_WClear"), 0, false)
+        end
     end
-    host:SetAttribute("panel", panel)
+
+    self.growUp = self:ResolveGrowUp()
+    self.showTargetRow = (db.showTarget == true)
+    self.showWorldRow = (db.showWorld == true)
 
     host.xmbBuilt = true
     self.host = host
     ns.UI.host = host
     self.uiReady = true
     self.barFailed = nil
-    -- Layout synchronously before first Show so the backdrop is never empty.
+    if self.ArmBarFlywheelOpener then
+        arm[#arm + 1] = function()
+            if XMB.ArmBarFlywheelOpener then
+                XMB:ArmBarFlywheelOpener()
+            end
+        end
+    end
+
+    local function RunArm()
+        for i = 1, #arm do
+            arm[i]()
+        end
+    end
+    if CF.CombatLocked() then
+        -- Only reachable on a /reload during combat lockdown: WoW refuses secure attribute
+        -- writes until it ends, so the arming pass (and the first Show) waits for PLAYER_REGEN_ENABLED.
+        XMB:DeferCombat("xmb-arm", function()
+            RunArm()
+            XMB.rowsReady = nil
+            XMB.appliedShown = nil
+            XMB:Layout()
+            XMB:ApplyVisibility()
+        end)
+        self:Print("Built during combat lockdown. The mark buttons arm and the bar shows the moment combat ends.")
+    else
+        RunArm()
+    end
+
+    local reason = CF.ValidateSavedPosition()
+    if reason then
+        self:Print("Bar placed at screen center (" .. reason .. ").")
+    end
+    -- Layout synchronously before first Show so the backdrop is never empty and
+    -- the canonical saved position is applied BEFORE registering with XiusCore Movers.
     self:ApplyScale()
     self:Layout()
     self:ApplyVisibility()
+
+    local core = _G.XiusCore
+    if core and type(core.RegisterMover) == "function" then
+        core:RegisterMover("Marks", host, "Marks Bar", function(unlocked)
+            XMB:SetLocked(not unlocked)
+            if not CF.CombatLocked() then
+                host:EnableMouse(true)
+            end
+        end, function()
+            XMB:ResetPosition()
+        end, function(frame, point, relativePoint, x, y)
+            XMB:OnMoverSaved(frame, point, relativePoint, x, y)
+        end)
+        -- Unlock Frames starts from the bar's real saved position (or, with nothing saved, the centered
+        -- default) and never from a cached coordinate.
+        if core.Movers and core.Movers.SetDefaultPosition then
+            core.Movers:SetDefaultPosition("Marks", "CENTER", "CENTER", C.DEFAULT_X, C.DEFAULT_Y)
+        end
+        self.positionDirty = true
+        self:RestorePosition()
+    end
 end
 
 local eventFrame = CreateFrame("Frame")
 S.eventFrame = eventFrame
 ns.UI.eventFrame = eventFrame
-local LOADED_TEXT = "Loaded. Click the flag for world marks, the star for target marks. /xmark for options."
+local LOADED_TEXT = "Loaded. Click the flag for world marks, the star for target marks. /xmarks for options, /xmarks show if the bar is missing."
 
 function CF.CreateBarCall()
     XMB:CreateUI()
@@ -1800,20 +2384,21 @@ end
 
 function CF.CreateBar()
     if XMB.host and XMB.uiReady then
-        XMB.pendingCreate = nil
         XMB.barFailed = nil
         return "ready"
     end
+    if not XMB.db then
+        XMB:InitDB()
+    end
     if CF.CombatLocked() then
-        XMB.pendingCreate = true
         XMB:DeferCombat("xmb-create", function()
-            local hadHost = XMB.host and XMB.uiReady
-            local state = CF.CreateBar()
-            if state == "ready" and not hadHost then
-                XMB:Print(LOADED_TEXT)
+            if CF.CreateBar() == "ready" then
+                XMB:ApplyScale()
+                XMB:Layout()
+                XMB:ApplyVisibility()
             end
         end)
-        return "combat"
+        return "deferred"
     end
     -- Drop a half-built host so CreateUI can finish cleanly (never stall on barFailed).
     if XMB.host and not XMB.uiReady then
@@ -1821,7 +2406,6 @@ function CF.CreateBar()
         XMB.host = nil
     end
     XMB.barFailed = nil
-    XMB.pendingCreate = nil
     local created, err = pcall(CF.CreateBarCall)
     if not created or not XMB.uiReady or not XMB.host then
         XMB.uiReady = nil
@@ -1839,6 +2423,34 @@ function CF.CreateBar()
     return "ready"
 end
 
+-- If the bar should be visible but is not, force it and say so (never stays hidden silently).
+function CF.VerifyVisible()
+    local host, db = XMB.host, XMB.db
+    if not host or not db or CF.CombatLocked() or XMB.moving then
+        return
+    end
+    if not CF.ShouldShowForGroupRule(db) or not UIParent:IsShown() then
+        return
+    end
+    if CF.FrameShown(host) and host:IsVisible() and CF.ReadNumber(host:GetWidth(), 0) > 0 then
+        return
+    end
+    XMB.appliedShown = nil
+    XMB.positionDirty = true
+    XMB:ApplyVisibility()
+    XMB:Print("The bar was not visible after login, so it was forced on:")
+    CF.ReportStatus()
+end
+
+function CF.OnLoginSettle()
+    S.loginSettled = true
+    if XMB.host and XMB.uiReady and not XMB.moving and not CF.CombatLocked() then
+        CF.BlockLayoutLocal(XMB.host)
+        XMB:RestorePosition()
+        CF.VerifyVisible()
+    end
+end
+
 function CF.RunQueuedTargetMarkRefresh()
     XMB.targetMarkRefreshQueued = nil
     if XMB.RefreshTargetMarks then
@@ -1851,35 +2463,63 @@ function CF.OnTargetMarkTimer()
 end
 
 eventFrame:RegisterEvent("ADDON_LOADED")
+eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
 eventFrame:RegisterEvent("UI_SCALE_CHANGED")
+eventFrame:RegisterEvent("DISPLAY_SIZE_CHANGED")
 -- PLAYER_TARGET_CHANGED / RAID_TARGET_UPDATE arm only while the target-mark row is shown.
--- Out-of-combat create/layout flush uses XiusCore CombatGate (no local PLAYER_REGEN_ENABLED).
-pcall(eventFrame.RegisterEvent, eventFrame, "GROUP_ROSTER_UPDATE")
-pcall(eventFrame.RegisterEvent, eventFrame, "GROUP_JOINED")
-pcall(eventFrame.RegisterEvent, eventFrame, "GROUP_LEFT")
+-- Out-of-combat create/layout flush uses XMB:DeferCombat (regen listener armed only while queued).
+-- Prefer XiusCore RosterBus (debounced single scan) over duplicate GROUP_ROSTER_UPDATE listeners.
+local useCoreRoster = _G.XiusCore and _G.XiusCore.UseService and _G.XiusCore.RegisterCallback and _G.XiusCore:UseService("RosterBus")
+if useCoreRoster then
+    XMB.rosterBus = useCoreRoster
+    _G.XiusCore:RegisterCallback("XIUS_ROSTER_UPDATED", XMB, function()
+        if XMB.host and not CF.CombatLocked() then
+            CF.BlockLayoutLocal(XMB.host)
+        end
+        XMB:RequestVisibility()
+    end)
+else
+    pcall(eventFrame.RegisterEvent, eventFrame, "GROUP_ROSTER_UPDATE")
+    pcall(eventFrame.RegisterEvent, eventFrame, "GROUP_JOINED")
+    pcall(eventFrame.RegisterEvent, eventFrame, "GROUP_LEFT")
+end
 eventFrame:SetScript("OnEvent", function(_, event, name)
     if event == "ADDON_LOADED" and name == ADDON then
         eventFrame:UnregisterEvent("ADDON_LOADED")
         XMB.barFailed = nil
         XMB:InitDB()
-        local state = CF.CreateBar()
-        if state == "combat" then
-            XMB:Print("Loaded. The bar will appear when combat ends.")
-        elseif state == "ready" then
+        if CF.CreateBar() == "ready" then
             XMB:Print(LOADED_TEXT)
         end
-    elseif event == "PLAYER_ENTERING_WORLD" or event == "UI_SCALE_CHANGED" then
+    elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" or event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
         if not XMB.host or not XMB.uiReady then
-            return
+            -- A failed ADDON_LOADED build retries at login (the failure message already printed).
+            if event ~= "UI_SCALE_CHANGED" and event ~= "DISPLAY_SIZE_CHANGED" and (not XMB.barFailed or event == "PLAYER_LOGIN") then
+                if CF.CreateBar() == "ready" then
+                    XMB:Print(LOADED_TEXT)
+                end
+            end
+            if not XMB.host or not XMB.uiReady then
+                return
+            end
         end
+        CF.BlockLayoutLocal(XMB.host)
         XMB.positionDirty = true
         XMB:RequestLayout()
-        if event == "PLAYER_ENTERING_WORLD" then
+        if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_LOGIN" then
             XMB:ApplyVisibility()
+            -- Next frame: re-assert the saved position (beats a same-tick layout-local.txt restore),
+            -- then verify the bar really is on screen.
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0, CF.OnLoginSettle)
+            end
         end
     elseif event == "GROUP_ROSTER_UPDATE" or event == "GROUP_JOINED" or event == "GROUP_LEFT" then
+        if XMB.host and not CF.CombatLocked() then
+            CF.BlockLayoutLocal(XMB.host)
+        end
         XMB:RequestVisibility()
     elseif event == "PLAYER_TARGET_CHANGED" or event == "RAID_TARGET_UPDATE" then
         if not XMB.lastShowT or not CF.FrameShown(XMB.host) then
@@ -1897,7 +2537,7 @@ eventFrame:SetScript("OnEvent", function(_, event, name)
         if XMB.moving then
             XMB:StopMove()
         end
-        -- Queue layout/visibility/scale on CombatGate so combat never writes secure attributes.
+        -- Queue layout/visibility/scale until lockdown ends so combat never writes secure attributes.
         if XMB.host then
             CF.QueueBarRefresh()
         end

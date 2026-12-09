@@ -1,10 +1,10 @@
-Xius Marks Bar v1.4.3
+Xius Marks Bar v1.4.5
 
-Release 1.4.3: Full Lua 5.1 / Forever 16001 safety + performance pass.
+Bugfix: combat marking, world-marker clear, flywheel cursor position, and protected-API taint.
 
-Compared to 1.4.2:
-- ns.Data / ns.State / ns.Fn / ns.UI packing; file-scope locals stay well under 140.
-- Hook re-entrancy guards; TargetFrame still never HookScript'd.
-- OnUpdate fallback throttled to 0.05s; mark/nameplate events unregister when unused.
-- TOC: Interface 16001 Forever, OptionalDeps XiusCore, Icons\Ability_Hunter_MarkedForDeath.
-- Init no longer stalls on barFailed / nil CF callbacks; host shows only after buttons are ready.
+Compared to 1.4.4:
+- Clear world markers with /cwm all (Forever ignores /cwm 0).
+- Place world markers at cursor: /wm [@cursor] N.
+- Secure macros for pull/ready/role/target/world marks (no protected Lua calls).
+- Secure unit/world flywheels open at cursor in combat; Shift + Double Left-Click.
+- Drawers toggle in combat; UI-scale cursor centering; position persistence fix.
