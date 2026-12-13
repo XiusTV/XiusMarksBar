@@ -68,7 +68,6 @@ end
 
 local function BuildGeneralTab(_, api)
     api:AddSection("Bar & Visibility")
-    api:AddNote("Click the flag for world marks and the star for target marks. Key bindings are under Key Bindings, AddOns, Xius Marks Bar.")
     api:AddCheckbox("Show the bar", function()
         return FlagDefaultTrue("enabled")
     end, function(value)
@@ -272,7 +271,6 @@ end
 
 local function BuildTimersAndChecksTab(_, api)
     api:AddSection("Pull Timers")
-    api:AddNote("Left-click a pull timer button on the bar to start a countdown. Click again or right-click to cancel.")
     api:AddCheckbox("5 second countdown", function()
         return Flag("showPull5")
     end, function(value)

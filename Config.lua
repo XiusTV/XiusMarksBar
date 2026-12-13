@@ -500,16 +500,20 @@ function XMB:UnlockFrames()
 end
 
 function XMB:OpenOptions(subTab)
+    local function openNow()
+        local Lib = _G.XiusCoreSettingsLib
+        if Lib and type(Lib.OpenModule) == "function" then
+            Lib:OpenModule("Marks", subTab)
+            return
+        end
+        self:Print("Xius Core is required to open options.")
+    end
     if self:CombatLocked() then
-        self:Print("Leave combat to open options.")
+        self:Print("Options open after combat.")
+        self:DeferCombat("xmb-open-options", openNow)
         return
     end
-    local Lib = _G.XiusCoreSettingsLib
-    if Lib and type(Lib.OpenModule) == "function" then
-        Lib:OpenModule("Marks", subTab)
-        return
-    end
-    self:Print("Xius Core is required to open options.")
+    openNow()
 end
 
 function XMB:HandleSlash(msg)

@@ -2,7 +2,7 @@
 ## Title: |cffFFD100Xius|r Marks Bar
 ## Notes: Compact raid marking bar for World of Warcraft Forever. Click the flag or the star to expand. Type /xmarks
 ## Author: Xius
-## Version: 1.4.5
+## Version: 1.4.6
 ## IconTexture: Interface\Icons\Ability_Hunter_MarkedForDeath
 ## LoadSavedVariablesFirst: 1
 ## SavedVariables: XiusMarksBarDB
@@ -17,4 +17,3 @@ Config.lua
 Core.lua
 Flywheel.lua
 Libs/SettingsGlue.lua
-
