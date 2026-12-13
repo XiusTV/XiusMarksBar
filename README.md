@@ -1,74 +1,46 @@
-# Xius Marks Bar (`XiusMarksBar`)
+# Xius Marks Bar
 
-**Xius Marks Bar** is a compact, low-profile raid target marking bar, radial mark wheel, and ready-check / pull-timer utility for the **Xius Core** suite designed for fast dungeon and raid lead coordination.
+> Compact raid target marks, world markers, radial wheels, and pull timers.
 
----
+## Overview
 
-## ✨ Key Features
+**Xius Marks Bar** gives dungeon and raid leads a low-profile marking bar: click the star for target marks, the flag for world markers, or use radial flywheels for fast in-combat marking. Ready-check and pull-timer buttons sit on the same bar.
 
-- **Compact Target & World Marker Bar:** One-click raid target icons (`Skull`, `Cross`, `Square`, `Moon`, `Triangle`, `Diamond`, `Circle`, `Star`), clear-mark button, and world flare markers in a sleek dark-mode bar.
-- **Radial Mark Wheel:** Bindable cursor-centered radial pie wheel for split-second target marking in combat without moving your mouse to a bar.
-- **Ready Check & Pull Timer Controls:** Built-in ready check trigger, customizable countdown pull timer button, and combat/role check utilities right on the bar.
-- **Smart Auto-Visibility Rules:** Automatically shows when leading or assisting a party/raid (or when solo/in combat based on your rules) and hides cleanly out of group.
-- **Lockable & Scalable Layout:** Horizontal or vertical bar orientation, custom icon sizing, spacing, and frame lock toggle.
-- **Integrated Xius Core Workspace:** Opens directly inside **Xius Core** (`/xmark` or `/xius`) with layout orientation, auto-show rules, pull timer duration, and radial keybind settings.
+Settings live inside **Xius Core**. Open them with `/xmarks` or from the `/xius` workspace.
 
----
+## Features
 
-## 💬 Slash Commands
+- **Target mark bar** — One-click Skull through Star marks plus clear, with per-icon show/hide
+- **World marker bar** — Ground flare markers and clear-world controls from the flag button
+- **Radial flywheels** — Cursor-centered wheels for target marks and world markers (Shift + double-click by default; keybinds work in combat)
+- **Pull timers** — Built-in 5 / 10 / 20 second countdown buttons with cancel-on-reclick
+- **Ready check** — Quick ready-check control on the bar
+- **Smart visibility** — Auto-show when leading/assisting or based on your group rules
+- **Layout controls** — Horizontal/vertical growth, scale, spacing, lock, and collapse
+- **Key bindings** — Bind individual marks, clears, and both wheels from options or Key Bindings
+- **Xius Core integration** — Layout, visibility, pull duration, and flywheel options in the shared settings window
 
-Primary command: `/xmarks` *(aliases: *`/xmark`*, *`/xmb`*)*
+## Slash Commands
+
+Primary command: `/xmarks` (aliases: `/xmark`, `/xmb`)
 
 | Command | Action |
 | :--- | :--- |
-| `/xmarks` | Open the **Marks Bar** settings page inside Xius Core |
-| `/xmarks show` | Force the bar on (Enabled, visibility Always), build it if needed, and print its size and position |
-| `/xmarks reset` | Re-center the bar on screen (center, 180 below middle) and show it |
+| `/xmarks` | Open Marks Bar settings in Xius Core |
+| `/xmarks show` | Force the bar on and report its position |
+| `/xmarks reset` | Re-center the bar on screen |
 | `/xmarks lock` / `/xmarks unlock` | Lock or unlock dragging |
-| `/xmarks scale 60-160` | Set the bar scale in percent |
+| `/xmarks scale 60-160` | Set bar scale (percent) |
 | `/xmarks collapse` | Close the open mark row |
 
----
+## Dependencies
 
-## ⚙️ Settings & Defaults
+Requires **[Xius Core](https://github.com/XiusTV/XiusCore)** (`/xius`).
 
-All settings are managed under **Xius Core -> Marks Bar**:
+## Compatibility
 
-| Setting | Default | Description |
-| :--- | :---: | :--- |
-| **Enable Xius Marks Bar** | **On** | Enables the raid marking bar, radial wheel, and pull utilities |
-| **Auto-Show in Group / Lead** | **On** | Shows the bar automatically when in a party/raid or with assist permissions |
-| **Show World Flare Markers** | **On** | Displays ground world marker buttons alongside target icons |
-| **Show Ready Check & Pull Buttons** | **On** | Includes quick-action Ready Check and Pull Timer controls on the bar |
-| **Default Pull Timer** | **10s** | Default countdown duration when clicking the Pull Timer button |
-| **Lock Bar Position** | **Off** | Locks the Marks Bar against accidental dragging |
+Built for **WoW Forever**.
 
----
+## Author
 
-## 🧩 More From Xius
-
-- **[Xius Core](https://www.curseforge.com/wow/addons/xius-core)** — Central dark-mode settings hub, Quality of Life automation, Flight Map upgrade, and Account Gold tracker
-- **[Xius Debug](https://github.com/XiusTV/XiusDebug)** (`/xbug`) — Unified Lua error and taint capture viewer
-- **[Xius Gear Set](https://github.com/XiusTV/XiusGearSet)** (`/xgear`) — Equipment manager, slot flyouts, gear automation, and trinket queue
-- **[Xius Instances](https://github.com/XiusTV/XiusInstances)** (`/xinst`) — Interactive dungeon maps, boss pins, loot viewer, and recommended routes
-- **[Xius It's Dead](https://github.com/XiusTV/XiusItsDead)** (`/xdead`) — DoT kill prediction overlays on unit frames and nameplates
-- **[Xius Kill Streak](https://github.com/XiusTV/XiusKillStreak)** (`/xkill`) — Ten-tier escalating PvE/PvP kill streak announcer
-- **[Xius Layer Swap](https://github.com/XiusTV/XiusLayer)** (`/xlayer`) — Open-world layer detection, swap requests, and automated hosting
-- **[Xius Max Graphics](https://github.com/XiusTV/XiusMaxGFX)** (`/xgfx`) — Tiered graphics presets, color tints, and gathering/quest sparkles
-- **[Xius Spell Upgrade](https://github.com/XiusTV/XiusSpellUpgrade)** (`/xspell`) — Action-bar spell upgrade scanner and one-click upgrade workspace
-- **[Xius Threat Meter](https://github.com/XiusTV/XiusThreatMeter)** (`/xthreat`) — Real-time group threat meter and out-of-combat Ability Threat Estimator
-- **[Xius XP/Rep Tracker](https://github.com/XiusTV/XiusXPRepTracker)** (`/xxp`) — Movable XP, reputation, battleground record, and session telemetry HUD card
-
----
-
-## 🔗 Community & Support
-
-- **Author:** Xius ([Twitch](https://www.twitch.tv/xiustv) | [GitHub](https://github.com/XiusTV))
-- **Community & PUG Hub (StaX):** [StaX Discord](https://discord.gg/staxforever)
-- **Source Code & Bug Reports:** [GitHub Issues](https://github.com/XiusTV/XiusMarksBar/issues)
-
----
-
-## 🤖 Development & AI Disclosure
-
-Developed and maintained by **Xius** using AI-assisted development tools (Cursor / Grok Build and Google Antigravity) for Lua structuring and UI iteration, with all raid marking behavior, radial keybinds, and pull timers verified by the author.
+**Xius** ([Twitch](https://www.twitch.tv/xiustv) | [GitHub](https://github.com/XiusTV))
