@@ -2,6 +2,11 @@
 
 All notable changes to Xius Marks Bar are documented in this file.
 
+## 1.4.7
+
+### Fixed
+- Tooltip SetPoint / anchor-family connection error by clearing GameTooltip points when Marks Bar tooltips hide.
+
 ## 1.4.5
 
 ### Fixed

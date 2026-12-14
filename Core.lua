@@ -359,6 +359,9 @@ end
 
 function CF.HideTip()
     if GameTooltip then
+        if GameTooltip.ClearAllPoints then
+            pcall(GameTooltip.ClearAllPoints, GameTooltip)
+        end
         GameTooltip:Hide()
     end
 end
