@@ -22,7 +22,7 @@ local match = string.match
 -- so the bar never disables itself silently.
 XMB.ADDON = ADDON
 XMB.TITLE = "Xius Marks Bar"
-XMB.VERSION = "1.5.0"
+XMB.VERSION = "1.6.0"
 XMB.DB_VERSION = 1
 
 -- Lua 5.1 packing tables (shared across files; keep file-scope locals well under 140).
@@ -275,6 +275,7 @@ XMB.RaidIconMarkup = RaidIconMarkup
 _G.BINDING_HEADER_XIUSMARKSBAR = "Xius Marks Bar"
 _G["BINDING_NAME_CLICK XiusMB_FlywheelToggle:LeftButton"] = "Open target mark wheel"
 _G["BINDING_NAME_CLICK XiusMB_FlywheelWorldToggle:LeftButton"] = "Open world marker wheel"
+_G["BINDING_NAME_CLICK XiusMB_FlywheelPingToggle:LeftButton"] = "Open ping wheel"
 for i = 1, 8 do
     local icon = RaidIconMarkup(i)
     _G["BINDING_NAME_CLICK XiusMB_Key_TM" .. i .. ":LeftButton"] = icon .. "Mark Target: " .. XMB.MARK_NAMES[i]
@@ -338,8 +339,10 @@ XMB.defaults = {
     showPing = false,
     flywheelUnits = true,
     flywheelWorld = true,
-    -- Shift + Double Left-Click; secure wheels open at the cursor in combat too.
-    flywheelModifier = "SHIFT_DOUBLE",
+    flywheelPings = true,
+    -- Mark wheels: double left-click (optional Shift/Alt/Ctrl). Ping wheel: single modified click.
+    flywheelModifier = "NONE",
+    pingWheelModifier = "SHIFT",
     growthDirection = "AUTO",
     scale = 1,
 }
@@ -403,7 +406,7 @@ local function AdoptCoreDB()
     XiusMarksBarDB = saved
 end
 
-local function SanitizeDB(db, defaults, hadVisibility, wasGrouped, oldCountdown, hadPull5, hadPull10, hadPull20)
+local function SanitizeDB(db, defaults, hadVisibility, wasGrouped, oldCountdown, hadPull5, hadPull10, hadPull20, hadPingMod)
     CopyDefaults(defaults, db)
     if oldCountdown == false then
         if not hadPull5 then
@@ -428,7 +431,7 @@ local function SanitizeDB(db, defaults, hadVisibility, wasGrouped, oldCountdown,
     if db.growthDirection ~= "UP" and db.growthDirection ~= "DOWN" then
         db.growthDirection = "AUTO"
     end
-    -- Legacy single-click modifiers become double-click equivalents. Default is Shift + Double Left-Click.
+    -- Legacy mark-wheel single-click modifiers become double-click equivalents.
     if db.flywheelModifier == "SHIFT" then
         db.flywheelModifier = "SHIFT_DOUBLE"
     elseif db.flywheelModifier == "ALT" then
@@ -440,7 +443,17 @@ local function SanitizeDB(db, defaults, hadVisibility, wasGrouped, oldCountdown,
         and db.flywheelModifier ~= "SHIFT_DOUBLE"
         and db.flywheelModifier ~= "ALT_DOUBLE"
         and db.flywheelModifier ~= "CTRL_DOUBLE" then
-        db.flywheelModifier = "SHIFT_DOUBLE"
+        db.flywheelModifier = "NONE"
+    end
+    -- Ping wheel uses single modified left-clicks (not double-click).
+    if db.pingWheelModifier ~= "SHIFT"
+        and db.pingWheelModifier ~= "ALT"
+        and db.pingWheelModifier ~= "CTRL" then
+        db.pingWheelModifier = "SHIFT"
+    end
+    -- First-time ping-wheel install: avoid clashing with an existing Shift+Double mark trigger.
+    if not hadPingMod and db.flywheelModifier == "SHIFT_DOUBLE" and db.pingWheelModifier == "SHIFT" then
+        db.pingWheelModifier = "ALT"
     end
     if not IsFiniteNumber(db.scale) then
         db.scale = 1
@@ -477,6 +490,7 @@ function XMB:InitDB()
     local oldCountdown = isTbl and saved.showCountdown
     local hadVisibility = isTbl and type(saved.visibility) == "string"
     local wasGrouped = isTbl and saved.onlyInGroup == true
+    local hadPingMod = isTbl and type(saved.pingWheelModifier) == "string"
     if not isTbl then
         saved = {}
         XiusMarksBarDB = saved
@@ -485,7 +499,7 @@ function XMB:InitDB()
         end
     end
     self.db = saved
-    SanitizeDB(saved, self.defaults, hadVisibility, wasGrouped, oldCountdown, hadPull5, hadPull10, hadPull20)
+    SanitizeDB(saved, self.defaults, hadVisibility, wasGrouped, oldCountdown, hadPull5, hadPull10, hadPull20, hadPingMod)
 end
 
 -- Ensures XiusCore profile switches keep XMB.db, XiusMarksBarDB, and XiusUIDB.marks unified.
@@ -502,7 +516,8 @@ function XMB:SyncProfileDB()
         local db = self.db
         local hadVisibility = type(db.visibility) == "string"
         local wasGrouped = db.onlyInGroup == true
-        SanitizeDB(db, self.defaults, hadVisibility, wasGrouped, nil, true, true, true)
+        local hadPingMod = type(db.pingWheelModifier) == "string"
+        SanitizeDB(db, self.defaults, hadVisibility, wasGrouped, nil, true, true, true, hadPingMod)
     end
 end
 

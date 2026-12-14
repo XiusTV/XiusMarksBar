@@ -1,6 +1,7 @@
 <Bindings>
 	<Binding name="CLICK XiusMB_FlywheelToggle:LeftButton" header="XIUSMARKSBAR"></Binding>
 	<Binding name="CLICK XiusMB_FlywheelWorldToggle:LeftButton"></Binding>
+	<Binding name="CLICK XiusMB_FlywheelPingToggle:LeftButton"></Binding>
 	<Binding name="CLICK XiusMB_Key_TM1:LeftButton"></Binding>
 	<Binding name="CLICK XiusMB_Key_TM2:LeftButton"></Binding>
 	<Binding name="CLICK XiusMB_Key_TM3:LeftButton"></Binding>

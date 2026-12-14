@@ -1,10 +1,9 @@
 --[[
     Xius Marks Bar - Flywheel.lua
-    Shift + Double Left-Click a unit for a radial target-mark wheel.
-    Shift + Double Left-Click the ground for a radial world-marker wheel.
-    Separate secure wheels (XiusMB_UnitFlywheel / XiusMB_WorldFlywheel) open at the cursor
-    in combat via restricted Execute / SecureHandler snippets. Spokes are pre-armed /tm and /wm macros.
-    TargetFrame OnDoubleClick is WrapScript'd only (never HookScript) so UnitPopup stays clean.
+    Mark wheels: double left-click (optional Shift/Alt/Ctrl) for target marks or world markers.
+    Ping wheel: separate single modified left-click (default Shift) on a unit or the ground.
+    Secure mark wheels open in combat via restricted snippets; ping wheel opens out of combat
+    (and via keybind). TargetFrame OnDoubleClick is WrapScript'd only so UnitPopup stays clean.
 ]]
 
 local addonName, ns = ...
@@ -96,6 +95,7 @@ local MARK_TEXTURES = XMB.MARK_TEXTURES
 local MARK_NAMES = XMB.MARK_NAMES
 local WORLD_ICON = XMB.WORLD_ICON
 local WORLD_NAMES = XMB.WORLD_NAMES
+local PING_TYPES = XMB.PING_TYPES
 
 local watcher = CreateFrame("Frame")
 local targetFrameMonitor = CreateFrame("Frame")
@@ -173,6 +173,7 @@ if down or self:GetAttribute("enabled") == 0 then
 end
 local wheel = self:GetFrameRef("unitwheel")
 local other = self:GetFrameRef("worldwheel")
+local ping = self:GetFrameRef("pingwheel")
 local block = self:GetFrameRef("block")
 local wf = self:GetFrameRef("worldframe")
 local ui = self:GetFrameRef("uiparent")
@@ -181,6 +182,9 @@ if not wheel then
 end
 if other and other:IsShown() then
   other:Hide()
+end
+if ping and ping:IsShown() then
+  ping:Hide()
 end
 if wheel:IsShown() then
   wheel:Hide()
@@ -214,6 +218,7 @@ if down or self:GetAttribute("enabled") == 0 then
 end
 local wheel = self:GetFrameRef("worldwheel")
 local other = self:GetFrameRef("unitwheel")
+local ping = self:GetFrameRef("pingwheel")
 local block = self:GetFrameRef("block")
 local wf = self:GetFrameRef("worldframe")
 local ui = self:GetFrameRef("uiparent")
@@ -222,6 +227,54 @@ if not wheel then
 end
 if other and other:IsShown() then
   other:Hide()
+end
+if ping and ping:IsShown() then
+  ping:Hide()
+end
+if wheel:IsShown() then
+  wheel:Hide()
+  if block then
+    block:Hide()
+  end
+  return
+end
+wheel:SetScale(1)
+wheel:SetAlpha(1)
+wheel:ClearAllPoints()
+if wf and ui then
+  local nx, ny = wf:GetMousePosition()
+  if nx and ny then
+    wheel:SetPoint("CENTER", ui, "BOTTOMLEFT", nx * ui:GetWidth(), ny * ui:GetHeight())
+  else
+    wheel:SetPoint("CENTER", "$cursor")
+  end
+else
+  wheel:SetPoint("CENTER", "$cursor")
+end
+if block then
+  block:Show()
+end
+wheel:Show()
+]]
+
+local OPEN_PING_SNIPPET = [[
+if down or self:GetAttribute("enabled") == 0 then
+  return
+end
+local wheel = self:GetFrameRef("pingwheel")
+local unit = self:GetFrameRef("unitwheel")
+local world = self:GetFrameRef("worldwheel")
+local block = self:GetFrameRef("block")
+local wf = self:GetFrameRef("worldframe")
+local ui = self:GetFrameRef("uiparent")
+if not wheel then
+  return
+end
+if unit and unit:IsShown() then
+  unit:Hide()
+end
+if world and world:IsShown() then
+  world:Hide()
 end
 if wheel:IsShown() then
   wheel:Hide()
@@ -252,12 +305,16 @@ wheel:Show()
 local CLOSE_ALL_SNIPPET = [[
 local unit = self:GetFrameRef("unitwheel")
 local world = self:GetFrameRef("worldwheel")
+local ping = self:GetFrameRef("pingwheel")
 local block = self:GetFrameRef("block")
 if unit then
   unit:Hide()
 end
 if world then
   world:Hide()
+end
+if ping then
+  ping:Hide()
 end
 if block then
   block:Hide()
@@ -274,12 +331,16 @@ if parent then
 end
 local unit = control:GetFrameRef("unitwheel")
 local world = control:GetFrameRef("worldwheel")
+local ping = control:GetFrameRef("pingwheel")
 local block = control:GetFrameRef("block")
 if unit and unit:IsShown() then
   unit:Hide()
 end
 if world and world:IsShown() then
   world:Hide()
+end
+if ping and ping:IsShown() then
+  ping:Hide()
 end
 if block and block:IsShown() then
   block:Hide()
@@ -293,7 +354,7 @@ end
 if control:GetAttribute("enabledUnit") == 0 then
   return
 end
-local mode = control:GetAttribute("modifier") or "SHIFT_DOUBLE"
+local mode = control:GetAttribute("modifier") or "NONE"
 local shift = IsShiftKeyDown()
 local alt = IsAltKeyDown()
 local ctrl = IsControlKeyDown()
@@ -310,6 +371,7 @@ else
 end
 local wheel = control:GetFrameRef("unitwheel")
 local other = control:GetFrameRef("worldwheel")
+local ping = control:GetFrameRef("pingwheel")
 local block = control:GetFrameRef("block")
 local wf = control:GetFrameRef("worldframe")
 local ui = control:GetFrameRef("uiparent")
@@ -318,6 +380,9 @@ if not wheel then
 end
 if other and other:IsShown() then
   other:Hide()
+end
+if ping and ping:IsShown() then
+  ping:Hide()
 end
 wheel:SetScale(1)
 wheel:SetAlpha(1)
@@ -345,7 +410,7 @@ end
 if control:GetAttribute("enabledWorld") == 0 then
   return
 end
-local mode = control:GetAttribute("modifier") or "SHIFT_DOUBLE"
+local mode = control:GetAttribute("modifier") or "NONE"
 local shift = IsShiftKeyDown()
 local alt = IsAltKeyDown()
 local ctrl = IsControlKeyDown()
@@ -362,6 +427,7 @@ else
 end
 local wheel = control:GetFrameRef("worldwheel")
 local other = control:GetFrameRef("unitwheel")
+local ping = control:GetFrameRef("pingwheel")
 local block = control:GetFrameRef("block")
 local wf = control:GetFrameRef("worldframe")
 local ui = control:GetFrameRef("uiparent")
@@ -370,6 +436,9 @@ if not wheel then
 end
 if other and other:IsShown() then
   other:Hide()
+end
+if ping and ping:IsShown() then
+  ping:Hide()
 end
 wheel:SetScale(1)
 wheel:SetAlpha(1)
@@ -395,7 +464,7 @@ local WORLD_FRAME_DOUBLE_SNIPPET = [[
 if button ~= "LeftButton" then
   return
 end
-local mode = control:GetAttribute("modifier") or "SHIFT_DOUBLE"
+local mode = control:GetAttribute("modifier") or "NONE"
 local shift = IsShiftKeyDown()
 local alt = IsAltKeyDown()
 local ctrl = IsControlKeyDown()
@@ -426,6 +495,7 @@ local py = ny * ui:GetHeight()
 local hasMouseover = SecureCmdOptionParse("[@mouseover,exists] 1; 0") == "1"
 local unitWheel = control:GetFrameRef("unitwheel")
 local worldWheel = control:GetFrameRef("worldwheel")
+local pingWheel = control:GetFrameRef("pingwheel")
 local block = control:GetFrameRef("block")
 local wheel, other
 if hasMouseover and control:GetAttribute("enabledUnit") ~= 0 and unitWheel then
@@ -437,6 +507,9 @@ else
 end
 if other and other:IsShown() then
   other:Hide()
+end
+if pingWheel and pingWheel:IsShown() then
+  pingWheel:Hide()
 end
 wheel:SetScale(1)
 wheel:SetAlpha(1)
@@ -628,7 +701,7 @@ end
 
 function FW.SyncNameplateWatch()
     local db = XMB.db
-    local want = db and (db.flywheelUnits or db.flywheelWorld) and true or false
+    local want = db and (db.flywheelUnits or db.flywheelWorld or db.flywheelPings) and true or false
     if want == S.nameplateWatchOn then
         return
     end
@@ -654,16 +727,22 @@ function XMB:ApplyFlywheelSettings()
     FW.SyncNameplateWatch()
     local unitsOn = (not db or db.flywheelUnits ~= false) and 1 or 0
     local worldOn = (not db or db.flywheelWorld ~= false) and 1 or 0
+    local pingsOn = (not db or db.flywheelPings ~= false) and 1 or 0
     if self.flywheelToggle then
         self.flywheelToggle:SetAttribute("enabled", unitsOn)
     end
     if self.flywheelWorldToggle then
         self.flywheelWorldToggle:SetAttribute("enabled", worldOn)
     end
+    if self.flywheelPingToggle then
+        self.flywheelPingToggle:SetAttribute("enabled", pingsOn)
+    end
     if self.flywheelHeader then
         self.flywheelHeader:SetAttribute("enabledUnit", unitsOn)
         self.flywheelHeader:SetAttribute("enabledWorld", worldOn)
+        self.flywheelHeader:SetAttribute("enabledPing", pingsOn)
         self.flywheelHeader:SetAttribute("modifier", FW.NormalizedFlywheelModifier(db))
+        self.flywheelHeader:SetAttribute("pingModifier", FW.NormalizedPingWheelModifier(db))
         self.flywheelHeader:SetAttribute("wfClick1", 0)
     end
     if unitsOn == 0 and self.unitFlywheel and self.unitFlywheel:IsShown() then
@@ -672,7 +751,10 @@ function XMB:ApplyFlywheelSettings()
     if worldOn == 0 and self.worldFlywheel and self.worldFlywheel:IsShown() then
         self.worldFlywheel:Hide()
     end
-    if unitsOn == 0 and worldOn == 0 and self.flywheelBlocker and self.flywheelBlocker:IsShown() then
+    if pingsOn == 0 and self.pingFlywheel and self.pingFlywheel:IsShown() then
+        self.pingFlywheel:Hide()
+    end
+    if unitsOn == 0 and worldOn == 0 and pingsOn == 0 and self.flywheelBlocker and self.flywheelBlocker:IsShown() then
         self.flywheelBlocker:Hide()
     end
 end
@@ -810,12 +892,13 @@ function FW.IsOverWheel()
     end
     local unitWheel = XMB.unitFlywheel or XMB.flywheel
     local worldWheel = XMB.worldFlywheel
+    local pingWheel = XMB.pingFlywheel
     for i = 1, #foci do
         local frame = foci[i]
         local depth = 0
         while FW.ReadableFrame(frame) and depth < 12 do
             depth = depth + 1
-            if frame == unitWheel or frame == worldWheel then
+            if frame == unitWheel or frame == worldWheel or frame == pingWheel then
                 return true
             end
             if not frame.GetParent then
@@ -834,10 +917,14 @@ end
 function FW.AnyFlywheelShown()
     local unitWheel = XMB.unitFlywheel or XMB.flywheel
     local worldWheel = XMB.worldFlywheel
+    local pingWheel = XMB.pingFlywheel
     if unitWheel and unitWheel.IsShown and unitWheel:IsShown() then
         return true
     end
     if worldWheel and worldWheel.IsShown and worldWheel:IsShown() then
+        return true
+    end
+    if pingWheel and pingWheel.IsShown and pingWheel:IsShown() then
         return true
     end
     return false
@@ -851,12 +938,16 @@ function FW.OpenOutOfCombat(kind)
     end
     local wheel = (kind == "world") and XMB.worldFlywheel or XMB.unitFlywheel
     local other = (kind == "world") and XMB.unitFlywheel or XMB.worldFlywheel
+    local pingWheel = XMB.pingFlywheel
     local block = XMB.flywheelBlocker
     if not wheel then
         return false
     end
     if other and other:IsShown() then
         other:Hide()
+    end
+    if pingWheel and pingWheel:IsShown() then
+        pingWheel:Hide()
     end
     local x, y = FW.CursorPoint()
     wheel:SetScale(1)
@@ -880,8 +971,50 @@ function FW.CloseAllOutOfCombat()
     if XMB.worldFlywheel and XMB.worldFlywheel:IsShown() then
         XMB.worldFlywheel:Hide()
     end
+    if XMB.pingFlywheel and XMB.pingFlywheel:IsShown() then
+        XMB.pingFlywheel:Hide()
+    end
     if XMB.flywheelBlocker and XMB.flywheelBlocker:IsShown() then
         XMB.flywheelBlocker:Hide()
+    end
+end
+
+function XMB:OpenPingFlywheel(kind, unit)
+    local db = self.db
+    if not db or db.flywheelPings == false or not self.pingFlywheel or FW.CombatLocked() then
+        return
+    end
+    if FW.CallTruthy(IsMouselooking) or FW.CallTruthy(SpellIsTargeting) then
+        return
+    end
+    if kind == "unit" and FW.UnitIsReal(unit) then
+        if type(TargetUnit) == "function" and unit ~= "target" then
+            pcall(TargetUnit, unit)
+        end
+        self.pingWheelUnit = unit
+    else
+        self.pingWheelUnit = nil
+    end
+    if self.unitFlywheel and self.unitFlywheel:IsShown() then
+        self.unitFlywheel:Hide()
+    end
+    if self.worldFlywheel and self.worldFlywheel:IsShown() then
+        self.worldFlywheel:Hide()
+    end
+    local wheel = self.pingFlywheel
+    local block = self.flywheelBlocker
+    local x, y = FW.CursorPoint()
+    wheel:SetScale(1)
+    wheel:SetAlpha(1)
+    wheel:ClearAllPoints()
+    wheel:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+    if block then
+        block:Show()
+    end
+    wheel:Show()
+    self.flywheelOpenedAt = FW.Clock()
+    if self.flywheelEsc and not FW.CombatLocked() then
+        self.flywheelEsc:Show()
     end
 end
 
@@ -1231,7 +1364,7 @@ end
 
 -- Normalize legacy single-click modifier values to the double-click equivalents.
 function FW.NormalizedFlywheelModifier(db)
-    local mode = db and db.flywheelModifier or "SHIFT_DOUBLE"
+    local mode = db and db.flywheelModifier or "NONE"
     if mode == "SHIFT" then
         return "SHIFT_DOUBLE"
     end
@@ -1244,10 +1377,18 @@ function FW.NormalizedFlywheelModifier(db)
     if mode == "SHIFT_DOUBLE" or mode == "ALT_DOUBLE" or mode == "CTRL_DOUBLE" or mode == "NONE" then
         return mode
     end
-    return "SHIFT_DOUBLE"
+    return "NONE"
 end
 
--- Every mode opens on double left-click. Modifier modes also require that key held on both clicks.
+function FW.NormalizedPingWheelModifier(db)
+    local mode = db and db.pingWheelModifier or "SHIFT"
+    if mode == "SHIFT" or mode == "ALT" or mode == "CTRL" then
+        return mode
+    end
+    return "SHIFT"
+end
+
+-- Mark wheels: every mode opens on double left-click. Modifier modes need that key on both clicks.
 function FW.FlywheelModifierMatches(db)
     local mode = FW.NormalizedFlywheelModifier(db)
     local shift = FW.KeyIsDown(IsShiftKeyDown)
@@ -1265,12 +1406,59 @@ function FW.FlywheelModifierMatches(db)
     return not shift and not alt and not ctrl
 end
 
+-- Ping wheel: single left-click with exactly one configured modifier held.
+function FW.PingWheelModifierMatches(db)
+    local mode = FW.NormalizedPingWheelModifier(db)
+    local shift = FW.KeyIsDown(IsShiftKeyDown)
+    local alt = FW.KeyIsDown(IsAltKeyDown)
+    local ctrl = FW.KeyIsDown(IsControlKeyDown)
+    if mode == "SHIFT" then
+        return shift and not alt and not ctrl
+    end
+    if mode == "ALT" then
+        return alt and not shift and not ctrl
+    end
+    if mode == "CTRL" then
+        return ctrl and not shift and not alt
+    end
+    return false
+end
+
+function XMB:NotePingWheelClick(kind, unit)
+    local db = self.db
+    if not db or db.flywheelPings == false or FW.CombatLocked() then
+        return false
+    end
+    if not FW.PingWheelModifierMatches(db) then
+        return false
+    end
+    if FW.CallTruthy(IsMouselooking) or FW.CallTruthy(SpellIsTargeting) then
+        return false
+    end
+    if FW.IsOverWheel() then
+        return false
+    end
+    if kind == "unit" and not FW.UnitIsReal(unit) then
+        kind = "world"
+        unit = nil
+    end
+    -- Do not count this click toward the mark-wheel double-click window.
+    S.lastClick.kind = nil
+    S.hasPendingClick = false
+    self:OpenPingFlywheel(kind, unit)
+    return true
+end
+
 function XMB:NoteFlywheelClick(kind, unit)
     if S.inFlywheelNote then
         return
     end
     local db = self.db
     if not db then
+        return
+    end
+    -- Ping wheel wins on its single-click modifier so it stays separate from mark double-clicks.
+    if self:NotePingWheelClick(kind, unit) then
         return
     end
     if not db.flywheelUnits and not db.flywheelWorld then
@@ -1464,6 +1652,12 @@ function FW.OnTargetFrameLeftEdge()
     end
     local unit = FW.StaticUnitFrameUnderCursor(true)
     if unit then
+        -- Ping wheel is a single modified click; mark wheel still needs a double-click.
+        if XMB.NotePingWheelClick and XMB:NotePingWheelClick("unit", unit) then
+            S.targetFrameClickAt = 0
+            S.targetFrameClickUnit = nil
+            return
+        end
         FW.NoteTargetFrameLeftClick(unit)
     else
         S.targetFrameClickAt = 0
@@ -1543,7 +1737,7 @@ function XMB:UpdateTargetFrameMonitor()
     end
     S.targetFramePendingSettings = nil
     local db = self.db
-    local want = db and db.flywheelUnits and true or false
+    local want = db and (db.flywheelUnits or db.flywheelPings) and true or false
     FW.SetTargetFrameGlobalMouse(want)
     if not want then
         S.targetFrameClickAt = 0
@@ -1621,12 +1815,15 @@ function XMB:CreateFlywheel()
 
     local unitWheel = MakeWheel("XiusMB_UnitFlywheel")
     local worldWheel = MakeWheel("XiusMB_WorldFlywheel")
+    local pingWheel = MakeWheel("XiusMB_PingFlywheel")
     self.unitFlywheel = unitWheel
     self.worldFlywheel = worldWheel
+    self.pingFlywheel = pingWheel
     self.flywheel = unitWheel
     ns.UI.flywheel = unitWheel
     ns.UI.unitFlywheel = unitWheel
     ns.UI.worldFlywheel = worldWheel
+    ns.UI.pingFlywheel = pingWheel
 
     local block = CreateFrame("Button", "XiusMB_FlywheelBlocker", UIParent, "SecureHandlerClickTemplate")
     block:SetAllPoints(UIParent)
@@ -1636,6 +1833,7 @@ function XMB:CreateFlywheel()
     block:EnableMouse(true)
     FW.SetFrameRef(block, "unitwheel", unitWheel)
     FW.SetFrameRef(block, "worldwheel", worldWheel)
+    FW.SetFrameRef(block, "pingwheel", pingWheel)
     FW.SetFrameRef(block, "block", block)
     block:SetAttribute("_onclick", CLOSE_ALL_SNIPPET)
     block:Hide()
@@ -1643,6 +1841,7 @@ function XMB:CreateFlywheel()
 
     FW.SetFrameRef(header, "unitwheel", unitWheel)
     FW.SetFrameRef(header, "worldwheel", worldWheel)
+    FW.SetFrameRef(header, "pingwheel", pingWheel)
     FW.SetFrameRef(header, "block", block)
     FW.SetFrameRef(header, "uiparent", UIParent)
     if WorldFrame then
@@ -1650,7 +1849,9 @@ function XMB:CreateFlywheel()
     end
     header:SetAttribute("enabledUnit", 1)
     header:SetAttribute("enabledWorld", 1)
+    header:SetAttribute("enabledPing", 1)
     header:SetAttribute("modifier", FW.NormalizedFlywheelModifier(self.db))
+    header:SetAttribute("pingModifier", FW.NormalizedPingWheelModifier(self.db))
     header:SetAttribute("wfClick1", 0)
 
     local function MakeCloseSurface(wheel)
@@ -1660,12 +1861,14 @@ function XMB:CreateFlywheel()
         closeSurface:RegisterForClicks("RightButtonUp")
         FW.SetFrameRef(closeSurface, "unitwheel", unitWheel)
         FW.SetFrameRef(closeSurface, "worldwheel", worldWheel)
+        FW.SetFrameRef(closeSurface, "pingwheel", pingWheel)
         FW.SetFrameRef(closeSurface, "block", block)
         closeSurface:SetAttribute("_onclick", CLOSE_ALL_SNIPPET)
         return closeSurface
     end
     MakeCloseSurface(unitWheel)
     MakeCloseSurface(worldWheel)
+    MakeCloseSurface(pingWheel)
 
     local escFrame = CreateFrame("Frame", "XiusMB_FlywheelEsc", UIParent)
     escFrame:Hide()
@@ -1797,6 +2000,35 @@ function XMB:CreateFlywheel()
         )
     end
 
+    -- Ping wheel spokes: left-click place mode, right-click ping current target (same as bar).
+    self.flywheelPingButtons = {}
+    local core = ns._CF
+    local placer = core and core.EnsurePingPlacer and core.EnsurePingPlacer() or nil
+    local pingCount = (PING_TYPES and #PING_TYPES) or 0
+    for i = 1, pingCount do
+        local spec = PING_TYPES[i]
+        local btn = FW.MakeActionButton(pingWheel, "XiusMB_FW_P" .. i)
+        btn:SetFrameLevel((pingWheel:GetFrameLevel() or 0) + 20)
+        btn:SetSize(C.SPOKE_SIZE + 4, C.SPOKE_SIZE + 4)
+        local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        label:SetPoint("CENTER", 1, 0)
+        label:SetText(spec.label or "?")
+        label:SetTextColor(spec.r or 1, spec.g or 1, spec.b or 1, 1)
+        btn.label = label
+        btn.tipTitle = spec.name
+        btn.tipLine = spec.tip
+        btn:SetScript("OnEnter", SpokeEnter)
+        btn:SetScript("OnLeave", SpokeLeave)
+        local angle = rad(90 - (i - 1) * (360 / pingCount))
+        btn:ClearAllPoints()
+        btn:SetPoint("CENTER", pingWheel, "CENTER", cos(angle) * C.RADIUS, sin(angle) * C.RADIUS)
+        if placer and core and core.ArmPingSelector then
+            core.ArmPingSelector(btn, spec, placer, nil)
+        end
+        ArmSpokeClose(btn)
+        self.flywheelPingButtons[#self.flywheelPingButtons + 1] = btn
+    end
+
     local function SetupToggleButton(btnName, snippet, enabled)
         local toggle = CreateFrame("Button", btnName, UIParent, "SecureHandlerClickTemplate")
         toggle:SetSize(1, 1)
@@ -1807,6 +2039,7 @@ function XMB:CreateFlywheel()
         toggle:SetAttribute("enabled", enabled and 1 or 0)
         FW.SetFrameRef(toggle, "unitwheel", unitWheel)
         FW.SetFrameRef(toggle, "worldwheel", worldWheel)
+        FW.SetFrameRef(toggle, "pingwheel", pingWheel)
         FW.SetFrameRef(toggle, "block", block)
         FW.SetFrameRef(toggle, "uiparent", UIParent)
         if WorldFrame then
@@ -1827,6 +2060,11 @@ function XMB:CreateFlywheel()
         "XiusMB_FlywheelWorldToggle",
         OPEN_WORLD_SNIPPET,
         not db or db.flywheelWorld ~= false
+    )
+    self.flywheelPingToggle = SetupToggleButton(
+        "XiusMB_FlywheelPingToggle",
+        OPEN_PING_SNIPPET,
+        not db or db.flywheelPings ~= false
     )
 
     local function OnWheelShow()
@@ -1857,6 +2095,8 @@ function XMB:CreateFlywheel()
     unitWheel:SetScript("OnHide", OnWheelHide)
     worldWheel:SetScript("OnShow", OnWheelShow)
     worldWheel:SetScript("OnHide", OnWheelHide)
+    pingWheel:SetScript("OnShow", OnWheelShow)
+    pingWheel:SetScript("OnHide", OnWheelHide)
 
     FW.ArmUnitFrameOpeners()
     FW.ArmWorldFrameOpener()
@@ -1949,7 +2189,23 @@ function FW.NoteWorldShiftDouble()
         return
     end
     local db = XMB.db
-    if not db or (not db.flywheelUnits and not db.flywheelWorld) then
+    if not db then
+        S.worldShiftAt = 0
+        return
+    end
+    -- Single-click ping wheel (separate from mark double-click).
+    if db.flywheelPings ~= false then
+        if FW.UnitIsReal("mouseover") then
+            if XMB:NotePingWheelClick("unit", "mouseover") then
+                S.worldShiftAt = 0
+                return
+            end
+        elseif XMB:NotePingWheelClick("world") then
+            S.worldShiftAt = 0
+            return
+        end
+    end
+    if not db.flywheelUnits and not db.flywheelWorld then
         S.worldShiftAt = 0
         return
     end
@@ -2055,7 +2311,7 @@ end
 
 function FW.HandleWorldLeftClick()
     local db = XMB.db
-    if db and not db.flywheelUnits and not db.flywheelWorld then
+    if db and not db.flywheelUnits and not db.flywheelWorld and db.flywheelPings == false then
         return
     end
     if FW.UnitIsReal("mouseover") then
@@ -2164,7 +2420,7 @@ watcher:SetScript("OnEvent", function(_, event, arg1)
             return
         end
         local db = XMB.db
-        if not db or not db.flywheelUnits then
+        if not db or (not db.flywheelUnits and db.flywheelPings == false) then
             return
         end
         FW.OnTargetFrameLeftEdge()

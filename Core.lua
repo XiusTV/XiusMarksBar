@@ -611,7 +611,9 @@ function CF.ArmPingSelector(btn, spec, placer, pingRow)
     btn:SetAttribute("macrotext2", targetMacro)
     btn:SetAttribute("*macrotext2", targetMacro)
     CF.SetFrameRef(btn, "placer", placer)
-    CF.SetFrameRef(btn, "pingRow", pingRow)
+    if pingRow then
+        CF.SetFrameRef(btn, "pingRow", pingRow)
+    end
     pcall(function()
         CF.WrapScript(btn, btn, "PreClick", CF.PING_LEFT_PLACE_SNIPPET, nil)
     end)

@@ -40,6 +40,12 @@ local MODIFIER_ITEMS = {
     { value = "CTRL_DOUBLE", text = "Ctrl + Double Left-Click" },
 }
 
+local PING_MODIFIER_ITEMS = {
+    { value = "SHIFT", text = "Shift + Left-Click" },
+    { value = "ALT", text = "Alt + Left-Click" },
+    { value = "CTRL", text = "Ctrl + Left-Click" },
+}
+
 local TARGET_MARK_KEYS = XMB.TARGET_MARK_KEYS or {}
 local WORLD_MARK_KEYS = XMB.WORLD_MARK_KEYS or {}
 
@@ -259,17 +265,17 @@ local function BuildMarksAndWheelsTab(_, api)
         return FlagDefaultTrue("flywheelUnits")
     end, function(value)
         SetFlag("flywheelUnits", value)
-    end, "Opens XiusMB_UnitFlywheel at the cursor via Shift + Double Left-Click on a unit, nameplate, TargetFrame, or PlayerFrame.")
+    end, "Opens the target-mark wheel on a unit, nameplate, TargetFrame, or PlayerFrame.")
 
     api:AddCheckbox("World-marker wheel (the ground / bar)", function()
         return FlagDefaultTrue("flywheelWorld")
     end, function(value)
         SetFlag("flywheelWorld", value)
-    end, "Opens XiusMB_WorldFlywheel at the cursor via Shift + Double Left-Click on the ground or the bar frame.")
+    end, "Opens the world-marker wheel on the ground or the bar frame.")
 
-    api:AddDropdown("Wheel trigger", MODIFIER_ITEMS, function()
+    api:AddDropdown("Mark wheel trigger", MODIFIER_ITEMS, function()
         local db = XMB.db
-        local mode = db and db.flywheelModifier or "SHIFT_DOUBLE"
+        local mode = db and db.flywheelModifier or "NONE"
         if mode == "SHIFT" then
             return "SHIFT_DOUBLE"
         end
@@ -280,14 +286,34 @@ local function BuildMarksAndWheelsTab(_, api)
             return "CTRL_DOUBLE"
         end
         if mode ~= "NONE" and mode ~= "SHIFT_DOUBLE" and mode ~= "ALT_DOUBLE" and mode ~= "CTRL_DOUBLE" then
-            return "SHIFT_DOUBLE"
+            return "NONE"
         end
         return mode
     end, function(value)
         if XMB.SetDBValue then
             XMB:SetDBValue("flywheelModifier", value)
         end
-    end, "Default: Shift + Double Left-Click. Opens the matching wheel in and out of combat (single modified clicks are ignored).")
+    end, "Double left-click opens mark wheels. Optional Shift/Alt/Ctrl must be held on both clicks.")
+
+    api:AddSection("Radial Ping Wheel")
+    api:AddCheckbox("Ping wheel (units and ground)", function()
+        return FlagDefaultTrue("flywheelPings")
+    end, function(value)
+        SetFlag("flywheelPings", value)
+    end, "Opens the ping type wheel on a unit or the ground with the ping trigger below.")
+
+    api:AddDropdown("Ping wheel trigger", PING_MODIFIER_ITEMS, function()
+        local db = XMB.db
+        local mode = db and db.pingWheelModifier or "SHIFT"
+        if mode ~= "SHIFT" and mode ~= "ALT" and mode ~= "CTRL" then
+            return "SHIFT"
+        end
+        return mode
+    end, function(value)
+        if XMB.SetDBValue then
+            XMB:SetDBValue("pingWheelModifier", value)
+        end
+    end, "Single modified left-click (not double-click). Use a different key than the mark wheel if marks also use a modifier.")
 end
 
 local function BuildTimersAndChecksTab(_, api)

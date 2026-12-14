@@ -1,9 +1,9 @@
-Xius Marks Bar v1.5.0
+Xius Marks Bar v1.6.0
 
-Feature: group ping drawer on the marks bar.
+Feature: separate ping wheel trigger from the mark wheel trigger.
 
-Compared to 1.4.8:
-- Ping icon opens Attack / Warning / On My Way / Assist / Look / Threat / Quick.
-- Left-click a type, then click the world to place; right-click pings your current target.
-- Header order: star, flag, ping. Distinct flare vs chat-bubble icons.
-- Ping key bindings and settings toggles included.
+Compared to 1.5.0:
+- Ping wheel opens with its own single-click modifier (default Shift + Left-Click).
+- Mark wheels keep double-click triggers (default plain Double Left-Click).
+- Settings expose Mark wheel trigger and Ping wheel trigger independently.
+- Ping wheel key binding added.

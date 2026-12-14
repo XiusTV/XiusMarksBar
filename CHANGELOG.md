@@ -2,6 +2,17 @@
 
 All notable changes to Xius Marks Bar are documented in this file.
 
+## 1.6.0
+
+### Added
+- Separate radial **ping wheel** with its own trigger (default Shift + Left-Click) on units or the ground.
+- Settings: Mark wheel trigger vs Ping wheel trigger; enable/disable ping wheel independently.
+- Key binding to open the ping wheel.
+
+### Changed
+- Mark wheels default to Double Left-Click; ping wheel uses a single modified click so the two do not fight.
+- Existing Shift+Double mark users get Alt+Left-Click for pings on first upgrade to avoid a clash.
+
 ## 1.5.0
 
 ### Added
