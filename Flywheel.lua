@@ -559,8 +559,9 @@ function FW.ArmMark(btn, kind, marker)
     local macro
     if kind == "world" then
         if marker and marker > 0 then
-            -- Forever: place at cursor. Clear-all uses "all" (not "0").
-            macro = "/wm [@cursor] " .. marker
+            -- /wm N (no [@cursor]) arms the green ground-target reticle for precise placement.
+            -- Clear-all uses "all" (Forever ignores "0").
+            macro = "/wm " .. marker
             btn.xmbWorldMarker = marker
         else
             macro = "/cwm all"
@@ -1792,7 +1793,7 @@ function XMB:CreateFlywheel()
     for i = 1, 8 do
         AddMark(
             self.flywheelWorldButtons, worldWheel, unitWheel, "XiusMB_FW_W" .. i, "world", i, MARK_TEXTURES[WORLD_ICON[i]],
-            WORLD_NAMES[i], "Left-click to place or clear ground marker. Right-click to close."
+            WORLD_NAMES[i], "Left-click shows the ground-target reticle; left-click the world to place. Right-click to close."
         )
     end
 

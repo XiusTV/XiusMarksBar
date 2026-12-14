@@ -1,10 +1,8 @@
-Xius Marks Bar v1.4.5
+Xius Marks Bar v1.4.8
 
-Bugfix: combat marking, world-marker clear, flywheel cursor position, and protected-API taint.
+Bugfix: world markers use the ground-target reticle instead of dropping under the cursor.
 
-Compared to 1.4.4:
-- Clear world markers with /cwm all (Forever ignores /cwm 0).
-- Place world markers at cursor: /wm [@cursor] N.
-- Secure macros for pull/ready/role/target/world marks (no protected Lua calls).
-- Secure unit/world flywheels open at cursor in combat; Shift + Double Left-Click.
-- Drawers toggle in combat; UI-scale cursor centering; position persistence fix.
+Compared to 1.4.7:
+- Left-click /wm N (no [@cursor]) arms Blizzard's green placement reticle.
+- Right-click still clears that world marker; clear-all uses /cwm all.
+- Same behavior on the bar, keybinds, and world flywheel spokes.

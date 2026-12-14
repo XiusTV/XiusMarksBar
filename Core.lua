@@ -2209,14 +2209,15 @@ function XMB:CreateUI()
     -- Forever 16001 forbids PlaceRaidMarker / ClearRaidMarker from addon Lua (ADDON_ACTION_FORBIDDEN
     -- UNKNOWN). The secure "worldmarker" action type ends up in that same path, so world flags use
     -- pre-armed /wm and /cwm macros instead. Attributes are written once at load (never in combat).
-    -- Forever clears every ground flare with "/cwm all" (not "/cwm 0", which the client ignores).
-    -- Place at the cursor so dungeon/party flares land where you click.
+    -- Left-click /wm N (no [@cursor]) arms Blizzard's green ground-target reticle; move and
+    -- left-click the world to place. Right-click /cwm N clears that flare. Clear-all uses
+    -- "/cwm all" (Forever ignores "/cwm 0").
     local function ArmWorldMarkerNow(btn, marker, clearOnRight)
         if marker and marker > 0 then
             btn.xmbWorldMarker = marker
             CF.ArmMacro(
                 btn,
-                "/wm [@cursor] " .. marker,
+                "/wm " .. marker,
                 clearOnRight and ("/cwm " .. marker) or nil
             )
         else
@@ -2257,7 +2258,7 @@ function XMB:CreateUI()
         end
         PlaceInRow(worldRow, btn, i)
         self.worldButtons[#self.worldButtons + 1] = btn
-        CF.BindHover(btn, WORLD_NAMES[i], "Left click places or removes the world marker. Right click removes it.")
+        CF.BindHover(btn, WORLD_NAMES[i], "Left click shows the ground-target reticle; left-click the world to place. Right click removes it.")
     end
 
     local clearWorld = CF.MakeButton(worldRow, "XiusMB_WClear", "SecureActionButtonTemplate", C.MARK)

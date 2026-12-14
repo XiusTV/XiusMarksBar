@@ -2,6 +2,12 @@
 
 All notable changes to Xius Marks Bar are documented in this file.
 
+## 1.4.8
+
+### Fixed
+- World marker left-click uses `/wm N` (no `[@cursor]`) so Blizzard's green ground-target reticle appears; move and left-click the world to place the flare.
+- Bar, keybind, and flywheel world spokes share the same placement behavior; right-click still clears that marker; clear-all remains `/cwm all`.
+
 ## 1.4.7
 
 ### Fixed
