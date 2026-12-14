@@ -22,7 +22,7 @@ local match = string.match
 -- so the bar never disables itself silently.
 XMB.ADDON = ADDON
 XMB.TITLE = "Xius Marks Bar"
-XMB.VERSION = "1.4.8"
+XMB.VERSION = "1.5.0"
 XMB.DB_VERSION = 1
 
 -- Lua 5.1 packing tables (shared across files; keep file-scope locals well under 140).
@@ -187,6 +187,82 @@ ns.Data.WORLD_NAMES = {
 }
 XMB.WORLD_NAMES = ns.Data.WORLD_NAMES
 
+-- Forever ping types. Numbers match /ping (1 Attack … 6 Threat); Quick has no type id.
+-- Bar buttons enter click-to-place mode; key bindings fire /ping [@cursor] immediately.
+ns.Data.PING_TYPES = {
+    {
+        key = "showPingAttack",
+        name = "Attack",
+        label = "A",
+        pingId = 1,
+        tip = "Left-click, then click the world to place. Right-click pings your current target.",
+        r = 0.95,
+        g = 0.35,
+        b = 0.35,
+    },
+    {
+        key = "showPingWarning",
+        name = "Warning",
+        label = "!",
+        pingId = 2,
+        tip = "Left-click, then click the world to place. Right-click pings your current target.",
+        r = 0.95,
+        g = 0.82,
+        b = 0.25,
+    },
+    {
+        key = "showPingOnMyWay",
+        name = "On My Way",
+        label = ">",
+        pingId = 3,
+        tip = "Left-click, then click the world to place. Right-click pings your current target.",
+        r = 0.40,
+        g = 0.70,
+        b = 0.95,
+    },
+    {
+        key = "showPingAssist",
+        name = "Assist",
+        label = "+",
+        pingId = 4,
+        tip = "Left-click, then click the world to place. Right-click pings your current target.",
+        r = 0.40,
+        g = 0.85,
+        b = 0.45,
+    },
+    {
+        key = "showPingLook",
+        name = "Look",
+        label = "?",
+        pingId = 5,
+        tip = "Left-click, then click the world to place. Right-click pings your current target.",
+        r = 0.90,
+        g = 0.90,
+        b = 0.92,
+    },
+    {
+        key = "showPingThreat",
+        name = "Threat",
+        label = "T",
+        pingId = 6,
+        tip = "Left-click, then click the world to place. Right-click pings your current target.",
+        r = 0.95,
+        g = 0.55,
+        b = 0.20,
+    },
+    {
+        key = "showPingQuick",
+        name = "Quick Ping",
+        label = "Q",
+        pingId = nil,
+        tip = "Left-click, then click the world to place. Right-click quick-pings your current target.",
+        r = 0.92,
+        g = 0.76,
+        b = 0.28,
+    },
+}
+XMB.PING_TYPES = ns.Data.PING_TYPES
+
 local function RaidIconMarkup(index)
     local col = (index - 1) % 4
     local row = floor((index - 1) / 4)
@@ -211,6 +287,10 @@ for i = 1, 8 do
 end
 _G["BINDING_NAME_CLICK XiusMB_Key_WClear:LeftButton"] =
     "|TInterface\\Buttons\\UI-GroupLoot-Pass-Up:14:14:0:0|t Clear World Markers"
+for i = 1, #XMB.PING_TYPES do
+    local ping = XMB.PING_TYPES[i]
+    _G["BINDING_NAME_CLICK XiusMB_Key_Ping" .. i .. ":LeftButton"] = "Ping: " .. ping.name
+end
 
 XMB.defaults = {
     dbVersion = 1,
@@ -227,6 +307,14 @@ XMB.defaults = {
     showRole = true,
     enableTargetMarks = true,
     enableWorldMarks = true,
+    enablePings = true,
+    showPingAttack = true,
+    showPingWarning = true,
+    showPingOnMyWay = true,
+    showPingAssist = true,
+    showPingLook = true,
+    showPingThreat = true,
+    showPingQuick = true,
     showTargetMark1 = true,
     showTargetMark2 = true,
     showTargetMark3 = true,
@@ -247,6 +335,7 @@ XMB.defaults = {
     showWorldClear = true,
     showTarget = false,
     showWorld = false,
+    showPing = false,
     flywheelUnits = true,
     flywheelWorld = true,
     -- Shift + Double Left-Click; secure wheels open at the cursor in combat too.
@@ -537,7 +626,7 @@ function XMB:HandleSlash(msg)
         self:Print(cmd == "lock" and "Bar locked." or "Bar unlocked.")
     elseif cmd == "collapse" or cmd == "hide" then
         if self.SetRows then
-            self:SetRows(false, false)
+            self:SetRows(false, false, false)
         end
     elseif cmd == "scale" then
         local val = tonumber(arg)

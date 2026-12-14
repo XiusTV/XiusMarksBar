@@ -1,8 +1,9 @@
-Xius Marks Bar v1.4.8
+Xius Marks Bar v1.5.0
 
-Bugfix: world markers use the ground-target reticle instead of dropping under the cursor.
+Feature: group ping drawer on the marks bar.
 
-Compared to 1.4.7:
-- Left-click /wm N (no [@cursor]) arms Blizzard's green placement reticle.
-- Right-click still clears that world marker; clear-all uses /cwm all.
-- Same behavior on the bar, keybinds, and world flywheel spokes.
+Compared to 1.4.8:
+- Ping icon opens Attack / Warning / On My Way / Assist / Look / Threat / Quick.
+- Left-click a type, then click the world to place; right-click pings your current target.
+- Header order: star, flag, ping. Distinct flare vs chat-bubble icons.
+- Ping key bindings and settings toggles included.

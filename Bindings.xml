@@ -19,4 +19,11 @@
 	<Binding name="CLICK XiusMB_Key_WM7:LeftButton"></Binding>
 	<Binding name="CLICK XiusMB_Key_WM8:LeftButton"></Binding>
 	<Binding name="CLICK XiusMB_Key_WClear:LeftButton"></Binding>
+	<Binding name="CLICK XiusMB_Key_Ping1:LeftButton"></Binding>
+	<Binding name="CLICK XiusMB_Key_Ping2:LeftButton"></Binding>
+	<Binding name="CLICK XiusMB_Key_Ping3:LeftButton"></Binding>
+	<Binding name="CLICK XiusMB_Key_Ping4:LeftButton"></Binding>
+	<Binding name="CLICK XiusMB_Key_Ping5:LeftButton"></Binding>
+	<Binding name="CLICK XiusMB_Key_Ping6:LeftButton"></Binding>
+	<Binding name="CLICK XiusMB_Key_Ping7:LeftButton"></Binding>
 </Bindings>

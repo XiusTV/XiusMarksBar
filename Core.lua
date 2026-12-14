@@ -1,7 +1,7 @@
 --[[
     Xius Marks Bar - Core.lua
     Compact raid marking bar for modern World of Warcraft and World of Warcraft Forever.
-    Flag opens world marks, star opens target marks.
+    Flag opens world marks, star opens target marks, ping opens the ping drawer.
     Pull timers, ready check, and role check stay on the bar.
 ]]
 
@@ -116,6 +116,7 @@ local WORLD_ICON = XMB.WORLD_ICON
 local WORLD_NAMES = XMB.WORLD_NAMES
 local TARGET_MARK_KEYS = XMB.TARGET_MARK_KEYS
 local WORLD_MARK_KEYS = XMB.WORLD_MARK_KEYS
+local PING_TYPES = XMB.PING_TYPES
 
 local PULL_TIMES = { 5, 10, 20 }
 function CF.ReadNumber(value, fallback)
@@ -327,18 +328,12 @@ function CF.ShowTip(owner, title, line)
     end
     local anchor = XMB.host
     if anchor then
-        if XMB.growUp then
-            if CF.FrameShown(XMB.worldRow) then
-                anchor = XMB.worldRow
-            elseif CF.FrameShown(XMB.targetRow) then
-                anchor = XMB.targetRow
-            end
-        else
-            if CF.FrameShown(XMB.worldRow) then
-                anchor = XMB.worldRow
-            elseif CF.FrameShown(XMB.targetRow) then
-                anchor = XMB.targetRow
-            end
+        if CF.FrameShown(XMB.pingRow) then
+            anchor = XMB.pingRow
+        elseif CF.FrameShown(XMB.worldRow) then
+            anchor = XMB.worldRow
+        elseif CF.FrameShown(XMB.targetRow) then
+            anchor = XMB.targetRow
         end
         pcall(GameTooltip.SetOwner, GameTooltip, owner, "ANCHOR_NONE")
         GameTooltip:ClearAllPoints()
@@ -462,6 +457,195 @@ function CF.WrapScript(header, frame, script, pre, post)
     return false
 end
 
+-- Left-click: arm world place mode (/ping [@cursor] on the next world click).
+-- Right-click: secure macro pings your current target immediately.
+-- xmbSkip=1 ignores the same mouse-up that armed place mode.
+CF.PING_LEFT_PLACE_SNIPPET = [[
+if down or button ~= "LeftButton" then
+  return
+end
+local placer = self:GetFrameRef("placer")
+if not placer then
+  return true
+end
+local id = self:GetAttribute("xmbPingId")
+local macro = "/ping [@cursor]"
+if id and id ~= "" then
+  macro = "/ping [@cursor] " .. id
+end
+placer:SetAttribute("type", "macro")
+placer:SetAttribute("type1", "macro")
+placer:SetAttribute("*type1", "macro")
+placer:SetAttribute("macrotext", macro)
+placer:SetAttribute("macrotext1", macro)
+placer:SetAttribute("*macrotext1", macro)
+placer:SetAttribute("type2", "macro")
+placer:SetAttribute("*type2", "macro")
+placer:SetAttribute("macrotext2", "")
+placer:SetAttribute("*macrotext2", "")
+placer:SetAttribute("xmbSkip", 1)
+placer:Show()
+return true
+]]
+
+CF.PING_PLACER_PRECLICK = [[
+if button == "RightButton" then
+  self:SetAttribute("xmbSkip", 0)
+  self:Hide()
+  return true
+end
+if self:GetAttribute("xmbSkip") == 1 then
+  self:SetAttribute("xmbSkip", 0)
+  return true
+end
+]]
+
+CF.PING_PLACER_POSTCLICK = [[
+self:SetAttribute("xmbSkip", 0)
+self:Hide()
+]]
+
+function CF.EnsurePingPlacer()
+    if CF.pingPlacer and CF.pingPlacer.GetObjectType then
+        return CF.pingPlacer
+    end
+    if CF.CombatLocked() then
+        return nil
+    end
+    -- Parent to WorldFrame at LOW strata so UIParent (the marks bar) stays visible above it.
+    local parent = WorldFrame or UIParent
+    local ok, placer = pcall(
+        CreateFrame,
+        "Button",
+        "XiusMB_PingPlacer",
+        parent,
+        "SecureActionButtonTemplate,SecureHandlerBaseTemplate"
+    )
+    if not ok or not placer then
+        placer = CreateFrame("Button", "XiusMB_PingPlacer", parent, "SecureActionButtonTemplate")
+    end
+    placer:SetParent(parent)
+    placer:ClearAllPoints()
+    placer:SetAllPoints(parent)
+    placer:SetFrameStrata("LOW")
+    placer:SetFrameLevel(1)
+    placer:EnableMouse(true)
+    placer:RegisterForClicks("AnyUp")
+    placer:SetAttribute("useOnKeyDown", false)
+    placer:SetAttribute("xmbSkip", 0)
+    placer:SetAlpha(1)
+    if not placer.xmbVeil then
+        local veil = placer:CreateTexture(nil, "BACKGROUND")
+        veil:SetAllPoints(placer)
+        veil:SetColorTexture(0.05, 0.08, 0.12, 0.12)
+        placer.xmbVeil = veil
+    end
+    placer:Hide()
+    if not placer.xmbCursorHooked then
+        placer:SetScript("OnShow", function()
+            if type(SetCursor) ~= "function" then
+                return
+            end
+            if not pcall(SetCursor, "CROSSHAIRS") then
+                if not pcall(SetCursor, "CROSSHAIRS_CURSOR") then
+                    pcall(SetCursor, "Interface\\Cursor\\Crosshairs")
+                end
+            end
+            local host = XMB.host
+            if host and not CF.CombatLocked() then
+                host:SetFrameStrata("HIGH")
+                host:SetFrameLevel(50)
+                if not CF.FrameShown(host) then
+                    host:Show()
+                end
+            end
+            if XMB.ping then
+                XMB.ping.isOn = true
+                XMB.ping.paintState = nil
+                CF.PaintButton(XMB.ping)
+            end
+        end)
+        placer:SetScript("OnHide", function()
+            if type(ResetCursor) == "function" then
+                pcall(ResetCursor)
+            end
+            if XMB.ping and not CF.FrameShown(XMB.pingRow) then
+                XMB.ping.isOn = false
+                XMB.ping.paintState = nil
+                CF.PaintButton(XMB.ping)
+            end
+        end)
+        placer.xmbCursorHooked = true
+    end
+    pcall(function()
+        CF.WrapScript(placer, placer, "PreClick", CF.PING_PLACER_PRECLICK, nil)
+        CF.WrapScript(placer, placer, "PostClick", CF.PING_PLACER_POSTCLICK, nil)
+    end)
+    CF.pingPlacer = placer
+    ns.UI.pingPlacer = placer
+    return placer
+end
+
+function CF.ArmPingSelector(btn, spec, placer, pingRow)
+    if not btn or not spec or not placer or CF.CombatLocked() then
+        return
+    end
+    local id = spec.pingId and tostring(spec.pingId) or ""
+    local targetMacro = (id ~= "") and ("/ping [@target,exists] " .. id) or "/ping [@target,exists]"
+    btn:RegisterForClicks("AnyUp")
+    btn:SetAttribute("useOnKeyDown", false)
+    btn:SetAttribute("checkselfcast", false)
+    btn:SetAttribute("checkfocuscast", false)
+    btn:SetAttribute("xmbPingId", id)
+    -- Left click is handled by PreClick place mode (no type1 macro).
+    btn:SetAttribute("type", "")
+    btn:SetAttribute("type1", "")
+    btn:SetAttribute("*type1", "")
+    btn:SetAttribute("macrotext", "")
+    btn:SetAttribute("macrotext1", "")
+    btn:SetAttribute("*macrotext1", "")
+    btn:SetAttribute("_onclick", nil)
+    -- Right click pings the current target.
+    btn:SetAttribute("type2", "macro")
+    btn:SetAttribute("*type2", "macro")
+    btn:SetAttribute("macrotext2", targetMacro)
+    btn:SetAttribute("*macrotext2", targetMacro)
+    CF.SetFrameRef(btn, "placer", placer)
+    CF.SetFrameRef(btn, "pingRow", pingRow)
+    pcall(function()
+        CF.WrapScript(btn, btn, "PreClick", CF.PING_LEFT_PLACE_SNIPPET, nil)
+    end)
+    if not btn.xmbPingSelectHooked then
+        btn:HookScript("PostClick", function(_, button, down)
+            if down or button ~= "LeftButton" then
+                return
+            end
+            local host = XMB.host
+            if host and not CF.CombatLocked() and not CF.FrameShown(host) then
+                host:Show()
+            end
+            if XMB.pingRow and not CF.CombatLocked() and not CF.FrameShown(XMB.pingRow) then
+                XMB.showPingRow = true
+                XMB.showTargetRow = false
+                XMB.showWorldRow = false
+                XMB:UpdateDrawer()
+            end
+        end)
+        btn.xmbPingSelectHooked = true
+    end
+end
+
+function CF.ArmPingKeyMacro(btn, spec)
+    if not btn or not spec or CF.CombatLocked() then
+        return
+    end
+    if spec.pingId then
+        CF.ArmMacro(btn, "/ping [@cursor] " .. spec.pingId)
+    else
+        CF.ArmMacro(btn, "/ping [@cursor]")
+    end
+end
+
 function CF.AddLabel(btn, text, color)
     if btn.label then
         btn.label:SetText(text)
@@ -499,13 +683,16 @@ function CF.ApplyRaidIcon(icon, index)
     icon:Show()
 end
 
-function CF.PresentDrawer(row, buttons, world)
+function CF.PresentDrawer(row, buttons, kind)
     if not row or not buttons then
         return
     end
+    if kind == true then
+        kind = "world"
+    elseif kind == false or kind == nil then
+        kind = "target"
+    end
     local db = XMB.db
-    local keys = world and WORLD_MARK_KEYS or TARGET_MARK_KEYS
-    local clearKey = world and "showWorldClear" or "showTargetClear"
     local locked = CF.CombatLocked()
     if not locked then
         local hostLevel = (XMB.host and XMB.host.GetFrameLevel and XMB.host:GetFrameLevel()) or 20
@@ -513,6 +700,23 @@ function CF.PresentDrawer(row, buttons, world)
         row:SetFrameLevel(hostLevel + 2)
     end
     local btnLevel = (row:GetFrameLevel() or 22) + 2
+    if kind == "ping" then
+        for i = 1, #buttons do
+            local btn = buttons[i]
+            local spec = PING_TYPES and PING_TYPES[i]
+            if btn and spec then
+                local enabled = not db or db[spec.key] ~= false
+                if not locked then
+                    btn:SetSize(C.MARK, C.MARK)
+                    btn:SetFrameLevel(btnLevel)
+                    btn:SetShown(enabled)
+                end
+            end
+        end
+        return
+    end
+    local keys = kind == "world" and WORLD_MARK_KEYS or TARGET_MARK_KEYS
+    local clearKey = kind == "world" and "showWorldClear" or "showTargetClear"
     for i = 1, #buttons do
         local btn = buttons[i]
         if btn then
@@ -531,7 +735,7 @@ function CF.PresentDrawer(row, buttons, world)
             end
             if btn.icon then
                 if i <= 8 then
-                    CF.ApplyRaidIcon(btn.icon, world and WORLD_ICON[i] or i)
+                    CF.ApplyRaidIcon(btn.icon, kind == "world" and WORLD_ICON[i] or i)
                 else
                     btn.icon:SetTexture("Interface\\Buttons\\UI-GroupLoot-Pass-Up")
                     if btn.icon.SetTexCoord then
@@ -991,14 +1195,17 @@ end
 function XMB:UpdateActive()
     local showT = CF.FrameShown(self.targetRow)
     local showW = CF.FrameShown(self.worldRow)
+    local showP = CF.FrameShown(self.pingRow)
     self.showTargetRow = showT
     self.showWorldRow = showW
-    if showT == self.lastShowT and showW == self.lastShowW then
+    self.showPingRow = showP
+    if showT == self.lastShowT and showW == self.lastShowW and showP == self.lastShowP then
         CF.SyncMarkWatchEvents()
         return
     end
     self.lastShowT = showT
     self.lastShowW = showW
+    self.lastShowP = showP
     if self.star then
         self.star.isOn = showT
         self.star.paintState = nil
@@ -1009,9 +1216,15 @@ function XMB:UpdateActive()
         self.flag.paintState = nil
         CF.PaintButton(self.flag)
     end
+    if self.ping then
+        self.ping.isOn = showP
+        self.ping.paintState = nil
+        CF.PaintButton(self.ping)
+    end
     if self.db then
         self.db.showTarget = showT
         self.db.showWorld = showW
+        self.db.showPing = showP
     end
     if showT and self.RefreshTargetMarks then
         self.activeTargetMark = -1
@@ -1020,14 +1233,21 @@ function XMB:UpdateActive()
     CF.SyncMarkWatchEvents()
 end
 
--- Both drawers share one slot against the header and only one is ever open. They are laid out and
--- anchored here, out of combat, so that opening or closing one in combat never needs a layout call.
-function CF.PrepareDrawer(row, buttons, world, growUp)
+-- Drawers share one slot against the header; only one is ever open. Laid out out of combat so
+-- opening or closing one in combat never needs a layout call.
+function CF.PrepareDrawer(row, buttons, kind, growUp)
     local host = XMB.host
-    CF.PresentDrawer(row, buttons, world)
+    if kind == true then
+        kind = "world"
+    elseif kind == false or kind == nil then
+        kind = "target"
+    end
+    CF.PresentDrawer(row, buttons, kind)
     local width = CF.PackRow(XMB, row, buttons)
-    if world then
+    if kind == "world" then
         XMB.worldRowWidth = width
+    elseif kind == "ping" then
+        XMB.pingRowWidth = width
     else
         XMB.targetRowWidth = width
     end
@@ -1043,7 +1263,7 @@ end
 
 function XMB:UpdateDrawer()
     local host, db = self.host, self.db
-    if not host or not self.targetRow or not self.worldRow then
+    if not host or not self.targetRow or not self.worldRow or not self.pingRow then
         return
     end
     if CF.CombatLocked() then
@@ -1052,23 +1272,35 @@ function XMB:UpdateDrawer()
     end
     local canT = (not db or db.enableTargetMarks ~= false)
     local canW = (not db or db.enableWorldMarks ~= false)
+    local canP = (not db or db.enablePings ~= false)
     local showT = (self.showTargetRow == true) and canT
     local showW = (self.showWorldRow == true) and canW
+    local showP = (self.showPingRow == true) and canP
     if showT and showW then
         showW = false
+    end
+    if showT and showP then
+        showP = false
+    end
+    if showW and showP then
+        showP = false
     end
     local growUp = self:ResolveGrowUp()
     self.growUp = growUp
 
-    -- Visibility hooks stay quiet while this function rewrites both rows.
+    -- Visibility hooks stay quiet while this function rewrites the rows.
     S.drawerBusy = true
-    local countT = CF.PrepareDrawer(self.targetRow, self.targetButtons, false, growUp)
-    local countW = CF.PrepareDrawer(self.worldRow, self.worldButtons, true, growUp)
+    local countT = CF.PrepareDrawer(self.targetRow, self.targetButtons, "target", growUp)
+    local countW = CF.PrepareDrawer(self.worldRow, self.worldButtons, "world", growUp)
+    local countP = CF.PrepareDrawer(self.pingRow, self.pingButtons, "ping", growUp)
     if countT <= 0 then
         showT = false
     end
     if countW <= 0 then
         showW = false
+    end
+    if countP <= 0 then
+        showP = false
     end
     if not showT then
         self.targetRow:Hide()
@@ -1076,16 +1308,23 @@ function XMB:UpdateDrawer()
     if not showW then
         self.worldRow:Hide()
     end
+    if not showP then
+        self.pingRow:Hide()
+    end
     if showT then
         self.targetRow:Show()
     end
     if showW then
         self.worldRow:Show()
     end
+    if showP then
+        self.pingRow:Show()
+    end
     S.drawerBusy = nil
 
     self.showTargetRow = showT
     self.showWorldRow = showW
+    self.showPingRow = showP
     self:UpdateActive()
 end
 
@@ -1101,7 +1340,7 @@ end
 -- Opens or closes the Raid Marks drawer outside combat; in combat the secure [Star] snippet handles it.
 function CF.SetTargetDrawer(show)
     local row = XMB.targetRow
-    if not row or not XMB.worldRow then
+    if not row or not XMB.worldRow or not XMB.pingRow then
         return
     end
     local db = XMB.db
@@ -1117,11 +1356,12 @@ function CF.SetTargetDrawer(show)
     XMB.showTargetRow = show and true or false
     if show then
         XMB.showWorldRow = false
+        XMB.showPingRow = false
     end
     XMB:UpdateDrawer()
 end
 
--- Runs after the secure click on [Star]. Restricted _onclick has already toggled targetRow and closed worldRow.
+-- Runs after the secure click on [Star]. Restricted _onclick has already toggled targetRow and closed siblings.
 function CF.OnStarPostClick(_, button, down)
     if down then
         return
@@ -1136,13 +1376,14 @@ function CF.OnStarPostClick(_, button, down)
     if not XMB.drawersArmed and not CF.CombatLocked() then
         XMB.showTargetRow = not CF.FrameShown(XMB.targetRow)
         XMB.showWorldRow = false
+        XMB.showPingRow = false
         XMB:UpdateDrawer()
         return
     end
     XMB:UpdateActive()
 end
 
--- Runs after the secure click on [Flag]. Restricted _onclick has already toggled worldRow and closed targetRow.
+-- Runs after the secure click on [Flag]. Restricted _onclick has already toggled worldRow and closed siblings.
 function CF.OnFlagPostClick(_, button, down)
     if down then
         return
@@ -1157,20 +1398,50 @@ function CF.OnFlagPostClick(_, button, down)
     if not XMB.drawersArmed and not CF.CombatLocked() then
         XMB.showWorldRow = not CF.FrameShown(XMB.worldRow)
         XMB.showTargetRow = false
+        XMB.showPingRow = false
         XMB:UpdateDrawer()
         return
     end
     XMB:UpdateActive()
 end
 
--- Restricted snippets: Blizzard's secure environment shows and hides both protected drawers,
--- so [Flag] and [Star] toggle and switch cleanly during InCombatLockdown().
+-- Runs after the secure click on [Ping]. Restricted _onclick has already toggled pingRow and closed siblings.
+function CF.OnPingPostClick(_, button, down)
+    if down then
+        return
+    end
+    if button == "RightButton" then
+        XMB:OpenOptions()
+        return
+    end
+    if button ~= "LeftButton" then
+        return
+    end
+    -- Cancel an armed place-mode catcher whenever the ping header is clicked.
+    local placer = CF.pingPlacer
+    if placer and placer.IsShown and placer:IsShown() and not CF.CombatLocked() then
+        placer:SetAttribute("xmbSkip", 0)
+        placer:Hide()
+    end
+    if not XMB.drawersArmed and not CF.CombatLocked() then
+        XMB.showPingRow = not CF.FrameShown(XMB.pingRow)
+        XMB.showTargetRow = false
+        XMB.showWorldRow = false
+        XMB:UpdateDrawer()
+        return
+    end
+    XMB:UpdateActive()
+end
+
+-- Restricted snippets: Blizzard's secure environment shows and hides protected drawers,
+-- so [Flag], [Star], and [Ping] toggle and switch cleanly during InCombatLockdown().
 CF.FLAG_SNIPPET = [[
 if down or button ~= "LeftButton" then
   return
 end
 local world = self:GetFrameRef("world")
 local target = self:GetFrameRef("target")
+local ping = self:GetFrameRef("ping")
 if not world then
   return
 end
@@ -1179,6 +1450,9 @@ if world:IsShown() then
 else
   if target and target:IsShown() then
     target:Hide()
+  end
+  if ping and ping:IsShown() then
+    ping:Hide()
   end
   world:Show()
 end
@@ -1190,6 +1464,7 @@ if down or button ~= "LeftButton" then
 end
 local target = self:GetFrameRef("target")
 local world = self:GetFrameRef("world")
+local ping = self:GetFrameRef("ping")
 if not target then
   return
 end
@@ -1199,35 +1474,67 @@ else
   if world and world:IsShown() then
     world:Hide()
   end
+  if ping and ping:IsShown() then
+    ping:Hide()
+  end
   target:Show()
 end
 ]]
 
+CF.PING_SNIPPET = [[
+if down or button ~= "LeftButton" then
+  return
+end
+local ping = self:GetFrameRef("ping")
+local world = self:GetFrameRef("world")
+local target = self:GetFrameRef("target")
+if not ping then
+  return
+end
+if ping:IsShown() then
+  ping:Hide()
+else
+  if world and world:IsShown() then
+    world:Hide()
+  end
+  if target and target:IsShown() then
+    target:Hide()
+  end
+  ping:Show()
+end
+]]
+
 -- Out-of-combat arming pass for the secure drawer toggles (frame refs + restricted _onclick snippets).
-function CF.ArmDrawerHandlers(flag, star, targetRow, worldRow)
-    if not flag or not star or not targetRow or not worldRow then
+function CF.ArmDrawerHandlers(flag, star, ping, targetRow, worldRow, pingRow)
+    if not flag or not star or not ping or not targetRow or not worldRow or not pingRow then
         return
     end
     if CF.CombatLocked() then
         XMB:DeferCombat("xmb-arm-drawers", function()
-            CF.ArmDrawerHandlers(flag, star, targetRow, worldRow)
+            CF.ArmDrawerHandlers(flag, star, ping, targetRow, worldRow, pingRow)
         end)
         return
     end
     local ok = pcall(function()
         CF.SetFrameRef(flag, "world", worldRow)
         CF.SetFrameRef(flag, "target", targetRow)
+        CF.SetFrameRef(flag, "ping", pingRow)
         flag:SetAttribute("_onclick", CF.FLAG_SNIPPET)
         CF.SetFrameRef(star, "target", targetRow)
         CF.SetFrameRef(star, "world", worldRow)
+        CF.SetFrameRef(star, "ping", pingRow)
         star:SetAttribute("_onclick", CF.STAR_SNIPPET)
+        CF.SetFrameRef(ping, "ping", pingRow)
+        CF.SetFrameRef(ping, "world", worldRow)
+        CF.SetFrameRef(ping, "target", targetRow)
+        ping:SetAttribute("_onclick", CF.PING_SNIPPET)
     end)
     XMB.drawersArmed = ok and true or false
     XMB.worldToggleArmed = XMB.drawersArmed
 end
 
 function XMB:ToggleDrawer(which)
-    if not self.host or not self.targetRow or not self.worldRow then
+    if not self.host or not self.targetRow or not self.worldRow or not self.pingRow then
         return
     end
     if CF.CombatLocked() then
@@ -1240,11 +1547,18 @@ function XMB:ToggleDrawer(which)
         CF.SetTargetDrawer(not CF.FrameShown(self.targetRow))
     elseif which == "world" then
         self.showTargetRow = false
+        self.showPingRow = false
         self.showWorldRow = not CF.FrameShown(self.worldRow)
+        self:UpdateDrawer()
+    elseif which == "ping" then
+        self.showTargetRow = false
+        self.showWorldRow = false
+        self.showPingRow = not CF.FrameShown(self.pingRow)
         self:UpdateDrawer()
     else
         self.showTargetRow = false
         self.showWorldRow = false
+        self.showPingRow = false
         self:UpdateDrawer()
     end
 end
@@ -1355,7 +1669,7 @@ function XMB:Layout()
         return
     end
     local host, db = self.host, self.db
-    if not host or not db or not self.pulls or not self.ready or not self.role or not self.grip then
+    if not host or not db or not self.pulls or not self.ready or not self.role or not self.grip or not self.flag or not self.star or not self.ping then
         return
     end
 
@@ -1387,8 +1701,21 @@ function XMB:Layout()
         worldRowSig = worldRowSig + bitVal
     end
 
+    local pingRowSig = 0
+    bitVal = 1
+    if PING_TYPES then
+        for i = 1, #PING_TYPES do
+            local spec = PING_TYPES[i]
+            if spec and db[spec.key] ~= false then
+                pingRowSig = pingRowSig + bitVal
+            end
+            bitVal = bitVal * 2
+        end
+    end
+
     local showFlag = (db.enableWorldMarks ~= false) and (worldRowSig > 0)
     local showStar = (db.enableTargetMarks ~= false) and (targetRowSig > 0)
+    local showPing = (db.enablePings ~= false) and (pingRowSig > 0)
 
     local defaultPull = db.showCountdown ~= false
     local pull5 = (db.showPull5 == nil and defaultPull) or (db.showPull5 and true or false)
@@ -1403,6 +1730,7 @@ function XMB:Layout()
         + (db.showRole and 32 or 0)
         + (showStar and 64 or 0)
         + (showFlag and 128 or 0)
+        + (showPing and 256 or 0)
 
     local headerChanged = headerSig ~= self.headerSig
     if headerChanged then
@@ -1412,22 +1740,37 @@ function XMB:Layout()
         if self.showWorldRow and not showFlag then
             self.showWorldRow = false
         end
+        if self.showPingRow and not showPing then
+            self.showPingRow = false
+        end
 
         self.flag:SetShown(showFlag)
         self.star:SetShown(showStar)
+        if self.ping then
+            self.ping:SetShown(showPing)
+        end
 
+        -- Header order: target symbols (star), world flag, then ping.
         local x = PAD
         local placedMark = false
+        if showStar then
+            self:PlaceHeader(self.star, x, BTN)
+            x = x + BTN
+            placedMark = true
+        end
         if showFlag then
+            if placedMark then
+                x = x + GAP
+            end
             self:PlaceHeader(self.flag, x, BTN)
             x = x + BTN
             placedMark = true
         end
-        if showStar then
+        if showPing and self.ping then
             if placedMark then
                 x = x + GAP
             end
-            self:PlaceHeader(self.star, x, BTN)
+            self:PlaceHeader(self.ping, x, BTN)
             x = x + BTN
             placedMark = true
         end
@@ -1512,6 +1855,20 @@ function XMB:Layout()
         end
         self.worldRowSig = worldRowSig
         self.worldRowWidth = CF.PackRow(self, self.worldRow, self.worldButtons)
+    end
+
+    if pingRowSig ~= self.pingRowSig or headerChanged then
+        if self.pingButtons and PING_TYPES and pingRowSig ~= self.pingRowSig then
+            for i = 1, #PING_TYPES do
+                local btn = self.pingButtons[i]
+                local spec = PING_TYPES[i]
+                if btn and spec then
+                    btn:SetShown(db[spec.key] ~= false)
+                end
+            end
+        end
+        self.pingRowSig = pingRowSig
+        self.pingRowWidth = CF.PackRow(self, self.pingRow, self.pingButtons)
     end
 
     local width = self.headerWidth or (PAD + ROW_W + PAD)
@@ -1681,7 +2038,7 @@ function XMB:ApplyVisibility()
     end
     host:Show()
     -- Drop the layout caches so Layout re-runs SetShown/Show on every enabled button.
-    self.headerSig, self.targetRowSig, self.worldRowSig = nil, nil, nil
+    self.headerSig, self.targetRowSig, self.worldRowSig, self.pingRowSig = nil, nil, nil, nil
     self:Layout()
     CF.SyncMarkWatchEvents()
 end
@@ -1749,18 +2106,19 @@ function XMB:ApplySettings()
     self:Layout()
 end
 
-function XMB:SetRows(showTarget, showWorld)
+function XMB:SetRows(showTarget, showWorld, showPing)
     if not self.host then
         return
     end
     if CF.CombatLocked() then
         XMB:DeferCombat("xmb-set-rows", function()
-            XMB:SetRows(showTarget, showWorld)
+            XMB:SetRows(showTarget, showWorld, showPing)
         end)
         return
     end
     self.showTargetRow = showTarget and true or false
     self.showWorldRow = showWorld and true or false
+    self.showPingRow = showPing and true or false
     self:UpdateDrawer()
 end
 
@@ -1997,8 +2355,11 @@ function XMB:CreateUI()
     -- Do not SetScript("OnClick") on it: that would replace the secure handler.
     local flag = CF.MakeButton(host, "XiusMB_Flag", "SecureHandlerClickTemplate")
     flag:SetFrameLevel(headerLevel)
-    CF.AddIcon(flag, "Interface\\Icons\\INV_BannerPVP_02", BTN - 6)
-    flag.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    -- Flare icon = ground world markers (distinct from the ping callout icon).
+    CF.AddIcon(flag, "Interface\\RaidFrame\\Raid-WorldPing", BTN - 4)
+    if flag.icon and flag.icon.SetTexCoord then
+        flag.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    end
     flag:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     if not flag.xmbDrawerHooked then
         flag:HookScript("PostClick", CF.OnFlagPostClick)
@@ -2021,6 +2382,21 @@ function XMB:CreateUI()
     end
     CF.BindHover(star, "Target marks", "Click to open or close raid target marks. Right-click for options.")
     self.star = star
+
+    -- [Ping] toggles the Forever ping drawer. Chat-bubble icon keeps it distinct from the world-flare flag.
+    local ping = CF.MakeButton(host, "XiusMB_Ping", "SecureHandlerClickTemplate")
+    ping:SetFrameLevel(headerLevel)
+    CF.AddIcon(ping, "Interface\\GossipFrame\\ChatBubbleGossipIcon", BTN - 6)
+    if ping.icon and ping.icon.SetTexCoord then
+        ping.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    end
+    ping:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    if not ping.xmbDrawerHooked then
+        ping:HookScript("PostClick", CF.OnPingPostClick)
+        ping.xmbDrawerHooked = true
+    end
+    CF.BindHover(ping, "Pings", "Click to open or close group pings. Choose a type, then click the world to place. Right-click for options.")
+    self.ping = ping
 
     -- Pull / ready / role: forever forbids DoCountdown / DoReadyCheck / InitiateRolePoll from addon
     -- Lua (ADDON_ACTION_FORBIDDEN UNKNOWN). Every click goes through a pre-armed secure macro.
@@ -2149,9 +2525,11 @@ function XMB:CreateUI()
 
     local targetRow = MakeRow("XiusMB_TargetRow", true)
     local worldRow = MakeRow("XiusMB_WorldRow", true)
+    local pingRow = MakeRow("XiusMB_PingRow", true)
     self.targetRow = targetRow
     self.worldRow = worldRow
-    -- Non-secure hooks keep the gold highlights on [Flag] / [Star] in sync with the real frame state.
+    self.pingRow = pingRow
+    -- Non-secure hooks keep the gold highlights on [Flag] / [Star] / [Ping] in sync with the real frame state.
     if not targetRow.xmbDrawerHooked then
         targetRow:HookScript("OnShow", CF.OnDrawerVisibility)
         targetRow:HookScript("OnHide", CF.OnDrawerVisibility)
@@ -2162,8 +2540,14 @@ function XMB:CreateUI()
         worldRow:HookScript("OnHide", CF.OnDrawerVisibility)
         worldRow.xmbDrawerHooked = true
     end
+    if not pingRow.xmbDrawerHooked then
+        pingRow:HookScript("OnShow", CF.OnDrawerVisibility)
+        pingRow:HookScript("OnHide", CF.OnDrawerVisibility)
+        pingRow.xmbDrawerHooked = true
+    end
     self.targetButtons = {}
     self.worldButtons = {}
+    self.pingButtons = {}
 
     local function PlaceInRow(row, btn, index)
         btn:ClearAllPoints()
@@ -2277,10 +2661,35 @@ function XMB:CreateUI()
     self.worldButtons[#self.worldButtons + 1] = clearWorld
     CF.BindHover(clearWorld, "Clear world marks", "Removes every world marker.")
 
-    -- Target and world drawers both use SecureFrameTemplate with SecureActionButtonTemplate
-    -- children so [Star] and [Flag] toggle and switch cleanly during InCombatLockdown().
+    -- Ping drawer: pick a type, then left-click the world (secure placer + /ping [@cursor]).
+    -- Key bindings fire /ping [@cursor] immediately (cursor is already where you want).
+    if PING_TYPES then
+        for i = 1, #PING_TYPES do
+            local spec = PING_TYPES[i]
+            local btn = CF.MakeButton(
+                pingRow,
+                "XiusMB_Ping" .. i,
+                "SecureActionButtonTemplate,SecureHandlerBaseTemplate",
+                C.MARK
+            )
+            btn:SetFrameLevel((pingRow:GetFrameLevel() or 1) + 2)
+            CF.AddLabel(btn, spec.label, { spec.r, spec.g, spec.b })
+            PlaceInRow(pingRow, btn, i)
+            self.pingButtons[#self.pingButtons + 1] = btn
+            CF.BindHover(btn, spec.name, spec.tip)
+            arm[#arm + 1] = function()
+                local placer = CF.EnsurePingPlacer()
+                if placer then
+                    CF.ArmPingSelector(btn, spec, placer, pingRow)
+                end
+            end
+        end
+    end
+
+    -- All three drawers use SecureFrameTemplate so [Flag] / [Star] / [Ping] toggle in combat.
     arm[#arm + 1] = function()
-        CF.ArmDrawerHandlers(flag, star, targetRow, worldRow)
+        CF.EnsurePingPlacer()
+        CF.ArmDrawerHandlers(flag, star, ping, targetRow, worldRow, pingRow)
     end
 
     -- Hidden 1x1 secure buttons for key bindings: created and armed in the arming pass.
@@ -2305,12 +2714,18 @@ function XMB:CreateUI()
             end
             ArmRaidTargetNow(MakeKeyButton("XiusMB_Key_TClear"), 0, false)
             ArmWorldMarkerNow(MakeKeyButton("XiusMB_Key_WClear"), 0, false)
+            if PING_TYPES then
+                for i = 1, #PING_TYPES do
+                    CF.ArmPingKeyMacro(MakeKeyButton("XiusMB_Key_Ping" .. i), PING_TYPES[i])
+                end
+            end
         end
     end
 
     self.growUp = self:ResolveGrowUp()
     self.showTargetRow = (db.showTarget == true)
     self.showWorldRow = (db.showWorld == true)
+    self.showPingRow = (db.showPing == true)
 
     host.xmbBuilt = true
     self.host = host
@@ -2380,7 +2795,7 @@ end
 local eventFrame = CreateFrame("Frame")
 S.eventFrame = eventFrame
 ns.UI.eventFrame = eventFrame
-local LOADED_TEXT = "Loaded. Click the flag for world marks, the star for target marks. /xmarks for options, /xmarks show if the bar is missing."
+local LOADED_TEXT = "Loaded. Flag = world marks, star = target marks, ping = group pings. /xmarks for options, /xmarks show if the bar is missing."
 
 function CF.CreateBarCall()
     XMB:CreateUI()

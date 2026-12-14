@@ -129,7 +129,7 @@ local function BuildGeneralTab(_, api)
         if XMB.SetDBValue then
             XMB:SetDBValue("growthDirection", value)
         end
-    end, "Controls which direction the target and world mark rows expand from the main bar. Auto grows toward the middle of the screen.")
+    end, "Controls which direction the mark and ping rows expand from the main bar. Auto grows toward the middle of the screen.")
 
     api:AddSection("Actions")
     api:AddButtonGroup({
@@ -149,7 +149,7 @@ local function BuildGeneralTab(_, api)
                 width = 112,
                 onClick = function()
                     if XMB.SetRows then
-                        XMB:SetRows(false, false)
+                        XMB:SetRows(false, false, false)
                     end
                 end,
             },
@@ -206,6 +206,12 @@ local function BuildMarksAndWheelsTab(_, api)
         SetFlag("showWorldClear", value)
     end, "Shows the Clear World Markers button at the end of the world markers row.")
 
+    api:AddCheckbox("Pings row (ping icon)", function()
+        return FlagDefaultTrue("enablePings")
+    end, function(value)
+        SetFlag("enablePings", value)
+    end, "Shows the ping button on the bar. Pick a type, then left-click the world to place it.")
+
     api:AddSection("Target Marks (1-8)")
     local markNames = XMB.MARK_NAMES or {}
     for i = 1, 8 do
@@ -231,6 +237,21 @@ local function BuildMarksAndWheelsTab(_, api)
         end, function(value)
             SetFlag(key, value)
         end, "Shows " .. name .. " on the world markers row.")
+    end
+
+    api:AddSection("Pings")
+    local pingTypes = XMB.PING_TYPES or {}
+    for i = 1, #pingTypes do
+        local spec = pingTypes[i]
+        if spec then
+            local key = spec.key
+            local name = spec.name or ("Ping " .. i)
+            api:AddCheckbox(name, function()
+                return FlagDefaultTrue(key)
+            end, function(value)
+                SetFlag(key, value)
+            end, "Shows " .. name .. " on the pings row.")
+        end
     end
 
     api:AddSection("Radial Mark Wheel")

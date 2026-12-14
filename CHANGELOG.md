@@ -2,6 +2,18 @@
 
 All notable changes to Xius Marks Bar are documented in this file.
 
+## 1.5.0
+
+### Added
+- Ping drawer on the bar (speech-bubble icon) with Attack, Warning, On My Way, Assist, Look, Threat, and Quick.
+- Left-click a ping type, then left-click the world to place (`/ping [@cursor]` place mode).
+- Right-click a ping type to ping your current target immediately.
+- Key bindings for each ping type; settings toggles under Marks & Wheels.
+
+### Changed
+- Header button order is now star (target marks), flag (world marks), ping.
+- World-marks header uses the ground-flare icon; ping uses the chat-bubble icon.
+
 ## 1.4.8
 
 ### Fixed
