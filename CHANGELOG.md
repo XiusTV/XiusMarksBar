@@ -2,6 +2,14 @@
 
 All notable changes to Xius Marks Bar are documented in this file.
 
+## 1.7.0
+
+### Changed
+- Ping drawer and ping flywheel spokes use Blizzard ping atlases with circular ring/plate visuals (texture fallbacks when an atlas is missing).
+- Header ping button uses the `Ping_Marker_Icon_NonThreat` atlas with a chat-bubble fallback.
+- Main TOC `## Interface:` lists `120100, 16001`.
+- Ping type colors/rings tuned; `flywheelPings` and `pingWheelModifier` persist through settings writes.
+
 ## 1.6.0
 
 ### Added

@@ -615,7 +615,7 @@ function FW.PaintMark(icon, index)
 end
 
 function FW.ArmMark(btn, kind, marker)
-    -- Forever 16001 forbids SetRaidTarget / PlaceRaidMarker from addon Lua
+    -- Protected SetRaidTarget / PlaceRaidMarker calls are forbidden from addon Lua
     -- (ADDON_ACTION_FORBIDDEN UNKNOWN). Every spoke is a secure /tm or /wm macro.
     -- useOnKeyDown=false so AnyDown+AnyUp only fires once on release.
     if not btn or FW.CombatLocked() then
@@ -694,6 +694,20 @@ function FW.ResetWheelIcons()
             local icon = wList[i].icon
             if icon then
                 icon:SetSize(C.SPOKE_SIZE, C.SPOKE_SIZE)
+            end
+        end
+    end
+    local pList = XMB.flywheelPingButtons
+    if pList then
+        for i = 1, #pList do
+            local b = pList[i]
+            if b.icon then
+                b.icon:SetSize(b.pingIconBaseSize or C.SPOKE_SIZE, b.pingIconBaseSize or C.SPOKE_SIZE)
+                b.icon:SetAlpha(0.92)
+            end
+            if b.pingRing and b.pingSpec and b.pingSpec.ring then
+                local rc = b.pingSpec.ring
+                b.pingRing:SetColorTexture(rc[1], rc[2], rc[3], 0.85)
             end
         end
     end
@@ -1893,13 +1907,27 @@ function XMB:CreateFlywheel()
 
     local function SpokeEnter(self)
         if self.icon then
-            self.icon:SetSize(C.SPOKE_HOVER, C.SPOKE_HOVER)
+            local sz = self.pingIconHoverSize or C.SPOKE_HOVER
+            self.icon:SetSize(sz, sz)
+            self.icon:SetAlpha(1)
+        end
+        if self.pingRing and self.pingSpec and self.pingSpec.ring then
+            local rc = self.pingSpec.ring
+            self.pingRing:SetColorTexture(rc[1], rc[2], rc[3], 1.0)
         end
         FW.ShowTip(self, self.tipTitle, self.tipLine)
     end
     local function SpokeLeave(self)
         if self.icon then
-            self.icon:SetSize(C.SPOKE_SIZE, C.SPOKE_SIZE)
+            local sz = self.pingIconBaseSize or C.SPOKE_SIZE
+            self.icon:SetSize(sz, sz)
+            if self.isPingVisual then
+                self.icon:SetAlpha(0.92)
+            end
+        end
+        if self.pingRing and self.pingSpec and self.pingSpec.ring then
+            local rc = self.pingSpec.ring
+            self.pingRing:SetColorTexture(rc[1], rc[2], rc[3], 0.85)
         end
         FW.HideTip()
     end
@@ -2010,11 +2038,15 @@ function XMB:CreateFlywheel()
         local btn = FW.MakeActionButton(pingWheel, "XiusMB_FW_P" .. i)
         btn:SetFrameLevel((pingWheel:GetFrameLevel() or 0) + 20)
         btn:SetSize(C.SPOKE_SIZE + 4, C.SPOKE_SIZE + 4)
-        local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        label:SetPoint("CENTER", 1, 0)
-        label:SetText(spec.label or "?")
-        label:SetTextColor(spec.r or 1, spec.g or 1, spec.b or 1, 1)
-        btn.label = label
+        if core and core.ApplyPingButtonVisual then
+            core.ApplyPingButtonVisual(btn, spec, C.SPOKE_SIZE + 4)
+        else
+            local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            label:SetPoint("CENTER", 1, 0)
+            label:SetText(spec.label or "?")
+            label:SetTextColor(spec.r or 1, spec.g or 1, spec.b or 1, 1)
+            btn.label = label
+        end
         btn.tipTitle = spec.name
         btn.tipLine = spec.tip
         btn:SetScript("OnEnter", SpokeEnter)

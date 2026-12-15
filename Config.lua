@@ -22,7 +22,7 @@ local match = string.match
 -- so the bar never disables itself silently.
 XMB.ADDON = ADDON
 XMB.TITLE = "Xius Marks Bar"
-XMB.VERSION = "1.6.0"
+XMB.VERSION = "1.7.0"
 XMB.DB_VERSION = 1
 
 -- Lua 5.1 packing tables (shared across files; keep file-scope locals well under 140).
@@ -187,7 +187,7 @@ ns.Data.WORLD_NAMES = {
 }
 XMB.WORLD_NAMES = ns.Data.WORLD_NAMES
 
--- Forever ping types. Numbers match /ping (1 Attack … 6 Threat); Quick has no type id.
+-- Ping types. Numbers match /ping (1 Attack … 6 Threat); Quick has no type id.
 -- Bar buttons enter click-to-place mode; key bindings fire /ping [@cursor] immediately.
 ns.Data.PING_TYPES = {
     {
@@ -195,70 +195,91 @@ ns.Data.PING_TYPES = {
         name = "Attack",
         label = "A",
         pingId = 1,
+        atlas = "Ping_Marker_Icon_Attack",
+        fallback = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8",
         tip = "Left-click, then click the world to place. Right-click pings your current target.",
-        r = 0.95,
-        g = 0.35,
-        b = 0.35,
+        r = 0.96,
+        g = 0.28,
+        b = 0.28,
+        ring = { 0.95, 0.22, 0.22 },
     },
     {
         key = "showPingWarning",
         name = "Warning",
         label = "!",
         pingId = 2,
+        atlas = "Ping_Marker_Icon_Warning",
+        fallback = "Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew",
         tip = "Left-click, then click the world to place. Right-click pings your current target.",
-        r = 0.95,
-        g = 0.82,
-        b = 0.25,
+        r = 0.98,
+        g = 0.76,
+        b = 0.18,
+        ring = { 0.98, 0.72, 0.14 },
     },
     {
         key = "showPingOnMyWay",
         name = "On My Way",
         label = ">",
         pingId = 3,
+        atlas = "Ping_Marker_Icon_OnMyWay",
+        fallback = "Interface\\Minimap\\Minimap-Waypoint-MapPin-Untracked",
         tip = "Left-click, then click the world to place. Right-click pings your current target.",
-        r = 0.40,
-        g = 0.70,
-        b = 0.95,
+        r = 0.22,
+        g = 0.86,
+        b = 0.70,
+        ring = { 0.18, 0.84, 0.68 },
     },
     {
         key = "showPingAssist",
         name = "Assist",
         label = "+",
         pingId = 4,
+        atlas = "Ping_Marker_Icon_Assist",
+        fallback = "Interface\\RaidFrame\\ReadyCheck-Ready",
         tip = "Left-click, then click the world to place. Right-click pings your current target.",
-        r = 0.40,
-        g = 0.85,
-        b = 0.45,
+        r = 0.30,
+        g = 0.66,
+        b = 0.98,
+        ring = { 0.26, 0.62, 0.98 },
     },
     {
         key = "showPingLook",
         name = "Look",
         label = "?",
         pingId = 5,
+        atlas = "Ping_Marker_Icon_NonThreat",
+        fallback = "Interface\\Minimap\\Tracking\\None",
         tip = "Left-click, then click the world to place. Right-click pings your current target.",
         r = 0.90,
-        g = 0.90,
-        b = 0.92,
+        g = 0.92,
+        b = 0.96,
+        ring = { 0.86, 0.88, 0.94 },
     },
     {
         key = "showPingThreat",
         name = "Threat",
         label = "T",
         pingId = 6,
+        atlas = "Ping_Marker_Icon_Threat",
+        fallback = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_7",
         tip = "Left-click, then click the world to place. Right-click pings your current target.",
-        r = 0.95,
-        g = 0.55,
-        b = 0.20,
+        r = 0.96,
+        g = 0.50,
+        b = 0.18,
+        ring = { 0.96, 0.48, 0.16 },
     },
     {
         key = "showPingQuick",
         name = "Quick Ping",
         label = "Q",
         pingId = nil,
+        atlas = "Ping_Marker_Icon_NonThreat",
+        fallback = "Interface\\RaidFrame\\Raid-WorldPing",
         tip = "Left-click, then click the world to place. Right-click quick-pings your current target.",
-        r = 0.92,
-        g = 0.76,
-        b = 0.28,
+        r = 0.96,
+        g = 0.80,
+        b = 0.24,
+        ring = { 0.95, 0.78, 0.22 },
     },
 }
 XMB.PING_TYPES = ns.Data.PING_TYPES
@@ -537,6 +558,8 @@ local FLYWHEEL_KEYS = {
     flywheelUnits = true,
     flywheelWorld = true,
     flywheelModifier = true,
+    flywheelPings = true,
+    pingWheelModifier = true,
 }
 
 function XMB:SetDBValue(key, value)

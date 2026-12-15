@@ -284,6 +284,9 @@ function CF.MakeRoundedEdges(frame, layer)
 end
 
 function CF.PaintButton(btn)
+    if not btn or btn.isPingVisual or not btn.fill then
+        return
+    end
     local state = 0
     if btn.isOn then
         state = 2
@@ -364,18 +367,40 @@ end
 -- One shared enter/leave pair for every skinned button (avoids dozens of closures).
 function CF.HoverEnter(self)
     self.isHot = true
-    CF.PaintButton(self)
-    if self.icon then
-        self.icon:SetAlpha(1)
+    if self.isPingVisual then
+        local ring = self.pingRing
+        if ring and self.pingSpec and self.pingSpec.ring then
+            local rc = self.pingSpec.ring
+            ring:SetColorTexture(rc[1], rc[2], rc[3], 1.0)
+        end
+        if self.icon then
+            self.icon:SetAlpha(1)
+        end
+    else
+        CF.PaintButton(self)
+        if self.icon then
+            self.icon:SetAlpha(1)
+        end
     end
     CF.ShowTip(self, self.tipTitle, self.tipLine)
 end
 
 function CF.HoverLeave(self)
     self.isHot = false
-    CF.PaintButton(self)
-    if self.icon then
-        self.icon:SetAlpha(COLOR.iconAlpha)
+    if self.isPingVisual then
+        local ring = self.pingRing
+        if ring and self.pingSpec and self.pingSpec.ring then
+            local rc = self.pingSpec.ring
+            ring:SetColorTexture(rc[1], rc[2], rc[3], 0.85)
+        end
+        if self.icon then
+            self.icon:SetAlpha(0.92)
+        end
+    else
+        CF.PaintButton(self)
+        if self.icon then
+            self.icon:SetAlpha(COLOR.iconAlpha)
+        end
     end
     CF.HideTip()
 end
@@ -387,7 +412,7 @@ function CF.BindHover(btn, title, line)
     btn:SetScript("OnLeave", CF.HoverLeave)
 end
 
-function CF.MakeButton(parent, name, template, width)
+function CF.MakeButton(parent, name, template, width, skipSkin)
     -- Named buttons survive a failed CreateUI attempt; reuse instead of double-skinning.
     local btn = (name and _G[name]) or nil
     if btn and btn.xmbSkinned then
@@ -400,8 +425,10 @@ function CF.MakeButton(parent, name, template, width)
     end
     btn = CreateFrame("Button", name, parent, template)
     btn:SetSize(width or BTN, BTN)
-    CF.SkinButton(btn)
-    btn.xmbSkinned = true
+    if not skipSkin then
+        CF.SkinButton(btn)
+        btn.xmbSkinned = true
+    end
     return btn
 end
 
@@ -663,9 +690,116 @@ function CF.AddLabel(btn, text, color)
     return fs
 end
 
+function CF.ApplyPingAtlas(icon, atlasName, fallbackTex, r, g, b)
+    if not icon then
+        return false
+    end
+    local usedAtlas = false
+    if atlasName and icon.SetAtlas and C_Texture and C_Texture.GetAtlasInfo then
+        local okInfo, info = pcall(C_Texture.GetAtlasInfo, atlasName)
+        if okInfo and info and not IsSecret(info) then
+            local okSet = pcall(icon.SetAtlas, icon, atlasName, false)
+            if okSet then
+                if icon.SetTexCoord then
+                    icon:SetTexCoord(0, 1, 0, 1)
+                end
+                icon:SetVertexColor(1, 1, 1, 1)
+                usedAtlas = true
+            end
+        end
+    end
+    if not usedAtlas then
+        icon:SetTexture(fallbackTex or "Interface\\RaidFrame\\Raid-WorldPing")
+        if icon.SetTexCoord then
+            icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        end
+        icon:SetVertexColor(r or 1, g or 1, b or 1, 1)
+    end
+    return usedAtlas
+end
+
+local function ApplyCircleMask(btn, tex)
+    if not (btn and tex and btn.CreateMaskTexture and tex.AddMaskTexture) then
+        return false
+    end
+    local okMask, mask = pcall(btn.CreateMaskTexture, btn)
+    if okMask and mask and mask.SetTexture then
+        mask:SetAllPoints(tex)
+        mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        pcall(tex.AddMaskTexture, tex, mask)
+        return true
+    end
+    return false
+end
+
+function CF.ApplyPingButtonVisual(btn, spec, size)
+    if not btn or not spec then
+        return
+    end
+    local plateSize = size or C.MARK
+    local iconSize = floor(plateSize * 0.68 + 0.5)
+    local rc = spec.ring or { spec.r or 0.95, spec.g or 0.78, spec.b or 0.22 }
+
+    btn.isPingVisual = true
+    btn.pingSpec = spec
+    btn.pingIconBaseSize = iconSize
+    btn.pingIconHoverSize = iconSize + 3
+
+    if btn.fill then
+        btn.fill:Hide()
+    end
+    if btn.edges then
+        for i = 1, #btn.edges do
+            btn.edges[i]:Hide()
+        end
+    end
+
+    local ring = btn.pingRing
+    if not ring then
+        ring = btn:CreateTexture(nil, "BORDER", nil, 1)
+        ring:SetPoint("CENTER")
+        ApplyCircleMask(btn, ring)
+        btn.pingRing = ring
+    end
+    ring:SetSize(plateSize + 2, plateSize + 2)
+    ring:SetColorTexture(rc[1], rc[2], rc[3], 0.85)
+
+    local plate = btn.pingPlate
+    if not plate then
+        plate = btn:CreateTexture(nil, "BORDER", nil, 2)
+        plate:SetPoint("CENTER")
+        ApplyCircleMask(btn, plate)
+        btn.pingPlate = plate
+    end
+    plate:SetSize(plateSize - 1, plateSize - 1)
+    plate:SetColorTexture(0.06, 0.06, 0.08, 0.92)
+
+    local hl = btn.pingHighlight
+    if not hl then
+        hl = btn:CreateTexture(nil, "HIGHLIGHT", nil, 3)
+        hl:SetPoint("CENTER")
+        hl:SetBlendMode("ADD")
+        ApplyCircleMask(btn, hl)
+        btn.pingHighlight = hl
+    end
+    hl:SetSize(plateSize + 2, plateSize + 2)
+    hl:SetColorTexture(rc[1], rc[2], rc[3], 0.28)
+
+    local icon = btn.icon
+    if not icon then
+        icon = btn:CreateTexture(nil, "ARTWORK", nil, 4)
+        icon:SetPoint("CENTER")
+        btn.icon = icon
+    end
+    icon:SetSize(iconSize, iconSize)
+    CF.ApplyPingAtlas(icon, spec.atlas, spec.fallback, spec.r, spec.g, spec.b)
+    icon:SetAlpha(0.92)
+    icon:Show()
+end
+
 -- Always bind the 4x4 UI-RaidTargetingIcons sheet BEFORE setting UV coords.
 -- SetRaidTargetIconTexture only calls SetTexCoord; calling it on a single-icon file
--- crops a 25% corner or renders blank when per-index files are absent in Forever 16001.
+-- crops a 25% corner or renders blank when per-index files are absent.
 function CF.ApplyRaidIcon(icon, index)
     if not icon or not IsFiniteNumber(index) or index < 1 or index > 8 then
         return
@@ -1571,7 +1705,7 @@ function XMB:RefreshTargetMarks()
     local markIndex = 0
     if type(GetRaidTargetIndex) == "function" then
         local ok, value = pcall(GetRaidTargetIndex, "target")
-        -- Forever 16001: secret/nil mark indices must never enter arithmetic.
+        -- Secret/nil mark indices must never enter arithmetic.
         if ok and not IsSecret(value) and IsFiniteNumber(value) and value > 0 and value <= 8 then
             markIndex = value
         end
@@ -2385,13 +2519,11 @@ function XMB:CreateUI()
     CF.BindHover(star, "Target marks", "Click to open or close raid target marks. Right-click for options.")
     self.star = star
 
-    -- [Ping] toggles the Forever ping drawer. Chat-bubble icon keeps it distinct from the world-flare flag.
+    -- [Ping] toggles the ping drawer. Uses Blizzard's Ping_Marker_Icon_NonThreat atlas with fallback.
     local ping = CF.MakeButton(host, "XiusMB_Ping", "SecureHandlerClickTemplate")
     ping:SetFrameLevel(headerLevel)
-    CF.AddIcon(ping, "Interface\\GossipFrame\\ChatBubbleGossipIcon", BTN - 6)
-    if ping.icon and ping.icon.SetTexCoord then
-        ping.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    end
+    CF.AddIcon(ping, "Interface\\GossipFrame\\ChatBubbleGossipIcon", BTN - 5)
+    CF.ApplyPingAtlas(ping.icon, "Ping_Marker_Icon_NonThreat", "Interface\\GossipFrame\\ChatBubbleGossipIcon", 0.95, 0.78, 0.22)
     ping:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     if not ping.xmbDrawerHooked then
         ping:HookScript("PostClick", CF.OnPingPostClick)
@@ -2592,12 +2724,12 @@ function XMB:CreateUI()
     PlaceInRow(targetRow, clearTarget, 9)
     CF.BindHover(clearTarget, "Clear target mark", "Removes the mark from your current target.")
 
-    -- Forever 16001 forbids PlaceRaidMarker / ClearRaidMarker from addon Lua (ADDON_ACTION_FORBIDDEN
+    -- Protected world-marker APIs are forbidden from addon Lua (ADDON_ACTION_FORBIDDEN
     -- UNKNOWN). The secure "worldmarker" action type ends up in that same path, so world flags use
     -- pre-armed /wm and /cwm macros instead. Attributes are written once at load (never in combat).
     -- Left-click /wm N (no [@cursor]) arms Blizzard's green ground-target reticle; move and
     -- left-click the world to place. Right-click /cwm N clears that flare. Clear-all uses
-    -- "/cwm all" (Forever ignores "/cwm 0").
+    -- "/cwm all" (modern clients ignore "/cwm 0").
     local function ArmWorldMarkerNow(btn, marker, clearOnRight)
         if marker and marker > 0 then
             btn.xmbWorldMarker = marker
@@ -2672,10 +2804,11 @@ function XMB:CreateUI()
                 pingRow,
                 "XiusMB_Ping" .. i,
                 "SecureActionButtonTemplate,SecureHandlerBaseTemplate",
-                C.MARK
+                C.MARK,
+                true
             )
             btn:SetFrameLevel((pingRow:GetFrameLevel() or 1) + 2)
-            CF.AddLabel(btn, spec.label, { spec.r, spec.g, spec.b })
+            CF.ApplyPingButtonVisual(btn, spec, C.MARK)
             PlaceInRow(pingRow, btn, i)
             self.pingButtons[#self.pingButtons + 1] = btn
             CF.BindHover(btn, spec.name, spec.tip)

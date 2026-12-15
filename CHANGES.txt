@@ -1,9 +1,9 @@
-Xius Marks Bar v1.6.0
+Xius Marks Bar v1.7.0
 
-Feature: separate ping wheel trigger from the mark wheel trigger.
+Ping buttons use Blizzard ping atlases with circular ring visuals.
 
-Compared to 1.5.0:
-- Ping wheel opens with its own single-click modifier (default Shift + Left-Click).
-- Mark wheels keep double-click triggers (default plain Double Left-Click).
-- Settings expose Mark wheel trigger and Ping wheel trigger independently.
-- Ping wheel key binding added.
+Compared to 1.6.0:
+- Drawer and flywheel ping spokes share atlas + circular ring/plate styling.
+- Header ping button uses Ping_Marker_Icon_NonThreat (chat-bubble fallback).
+- Main TOC Interface includes 120100 and 16001.
+- flywheelPings / pingWheelModifier persist with other flywheel settings.
