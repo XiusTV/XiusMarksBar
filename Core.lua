@@ -114,9 +114,19 @@ local MARK_TEXTURES = XMB.MARK_TEXTURES
 local MARK_NAMES = XMB.MARK_NAMES
 local WORLD_ICON = XMB.WORLD_ICON
 local WORLD_NAMES = XMB.WORLD_NAMES
+local MARK_BAR_ORDER = XMB.MARK_BAR_ORDER
+local WORLD_MARK_BY_ICON = XMB.WORLD_MARK_BY_ICON
 local TARGET_MARK_KEYS = XMB.TARGET_MARK_KEYS
 local WORLD_MARK_KEYS = XMB.WORLD_MARK_KEYS
 local PING_TYPES = XMB.PING_TYPES
+
+-- Raid icon index → left-to-right slot on both mark bars (Clear is always after these).
+local MARK_BAR_SLOT = {}
+if MARK_BAR_ORDER then
+    for slot = 1, #MARK_BAR_ORDER do
+        MARK_BAR_SLOT[MARK_BAR_ORDER[slot]] = slot
+    end
+end
 
 local PULL_TIMES = { 5, 10, 20 }
 function CF.ReadNumber(value, fallback)
@@ -1379,7 +1389,7 @@ function CF.PrepareDrawer(row, buttons, kind, growUp)
         kind = "target"
     end
     CF.PresentDrawer(row, buttons, kind)
-    local width = CF.PackRow(XMB, row, buttons)
+    local width = CF.PackRow(XMB, row, buttons, kind)
     if kind == "world" then
         XMB.worldRowWidth = width
     elseif kind == "ping" then
@@ -1772,17 +1782,34 @@ function XMB:RequestLayout()
     end
 end
 
-function CF.PackRow(self, row, buttons)
+function CF.PackRow(self, row, buttons, kind)
     local shown = 0
     local xOff = PAD
     if row and buttons then
-        for i = 1, #buttons do
-            local btn = buttons[i]
+        local function place(btn)
             if btn and btn.IsShown and btn:IsShown() then
                 shown = shown + 1
                 btn:ClearAllPoints()
                 btn:SetPoint("LEFT", row, "LEFT", xOff, 0)
                 xOff = xOff + C.MARK + GAP
+            end
+        end
+
+        -- Target and world drawers share MARK_BAR_ORDER (Skull → Star); Clear stays last.
+        if (kind == "target" or kind == "world") and MARK_BAR_ORDER then
+            local byIcon = (kind == "world") and WORLD_MARK_BY_ICON or nil
+            for oi = 1, #MARK_BAR_ORDER do
+                local iconIndex = MARK_BAR_ORDER[oi]
+                local id = iconIndex
+                if byIcon then
+                    id = byIcon[iconIndex] or iconIndex
+                end
+                place(buttons[id])
+            end
+            place(buttons[9])
+        else
+            for i = 1, #buttons do
+                place(buttons[i])
             end
         end
     end
@@ -1973,7 +2000,7 @@ function XMB:Layout()
             end
         end
         self.targetRowSig = targetRowSig
-        self.targetRowWidth = CF.PackRow(self, self.targetRow, self.targetButtons)
+        self.targetRowWidth = CF.PackRow(self, self.targetRow, self.targetButtons, "target")
     end
 
     if worldRowSig ~= self.worldRowSig or headerChanged then
@@ -1990,7 +2017,7 @@ function XMB:Layout()
             end
         end
         self.worldRowSig = worldRowSig
-        self.worldRowWidth = CF.PackRow(self, self.worldRow, self.worldButtons)
+        self.worldRowWidth = CF.PackRow(self, self.worldRow, self.worldButtons, "world")
     end
 
     if pingRowSig ~= self.pingRowSig or headerChanged then
@@ -2711,7 +2738,7 @@ function XMB:CreateUI()
         ArmRaidTarget(btn, i, true)
         CF.AddIcon(btn, MARK_TEXTURES[i], C.ICON)
         CF.ApplyRaidIcon(btn.icon, i)
-        PlaceInRow(targetRow, btn, i)
+        PlaceInRow(targetRow, btn, MARK_BAR_SLOT[i] or i)
         self.targetButtons[#self.targetButtons + 1] = btn
         CF.BindHover(btn, MARK_NAMES[i], "Left click marks your target. Right click clears it.")
     end
@@ -2774,7 +2801,7 @@ function XMB:CreateUI()
             end)
             btn.xmbWorldNoticeHooked = true
         end
-        PlaceInRow(worldRow, btn, i)
+        PlaceInRow(worldRow, btn, MARK_BAR_SLOT[WORLD_ICON[i]] or i)
         self.worldButtons[#self.worldButtons + 1] = btn
         CF.BindHover(btn, WORLD_NAMES[i], "Left click shows the ground-target reticle; left-click the world to place. Right click removes it.")
     end
