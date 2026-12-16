@@ -2,6 +2,12 @@
 
 All notable changes to Xius Marks Bar are documented in this file.
 
+## 1.8.0
+
+### Changed
+- Target-mark and world-marker bars share one left-to-right order: Skull, Cross, Square, Moon, Triangle, Diamond, Circle, Star, then Clear.
+- Order is defined once as `MARK_BAR_ORDER`; world markers map through `WORLD_MARK_BY_ICON` so both drawers stay aligned.
+
 ## 1.7.0
 
 ### Changed

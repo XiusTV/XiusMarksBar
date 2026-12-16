@@ -1,9 +1,8 @@
-Xius Marks Bar v1.7.0
+Xius Marks Bar v1.8.0
 
-Ping buttons use Blizzard ping atlases with circular ring visuals.
+Target marks and world markers share the same Skull-to-Star bar order.
 
-Compared to 1.6.0:
-- Drawer and flywheel ping spokes share atlas + circular ring/plate styling.
-- Header ping button uses Ping_Marker_Icon_NonThreat (chat-bubble fallback).
-- Main TOC Interface includes 120100 and 16001.
-- flywheelPings / pingWheelModifier persist with other flywheel settings.
+Compared to 1.7.0:
+- Marks and flags drawers use MARK_BAR_ORDER (Skull, Cross, Square, Moon, Triangle, Diamond, Circle, Star).
+- Clear stays last on both bars.
+- Timers, ready check, role check, and drag handle are unchanged.
