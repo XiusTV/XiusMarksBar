@@ -187,6 +187,21 @@ ns.Data.WORLD_NAMES = {
 }
 XMB.WORLD_NAMES = ns.Data.WORLD_NAMES
 
+-- Shared left-to-right order for target-mark and world-marker bars (Skull → Star).
+-- Values are raid-targeting icon indices (UI-RaidTargetingIcon_N). Clear stays last in layout.
+ns.Data.MARK_BAR_ORDER = { 8, 7, 6, 5, 4, 3, 2, 1 }
+XMB.MARK_BAR_ORDER = ns.Data.MARK_BAR_ORDER
+
+-- Map raid icon index → world marker index (/wm N) from WORLD_ICON so both bars share MARK_BAR_ORDER.
+ns.Data.WORLD_MARK_BY_ICON = {}
+for wm = 1, 8 do
+    local icon = XMB.WORLD_ICON[wm]
+    if icon then
+        ns.Data.WORLD_MARK_BY_ICON[icon] = wm
+    end
+end
+XMB.WORLD_MARK_BY_ICON = ns.Data.WORLD_MARK_BY_ICON
+
 -- Ping types. Numbers match /ping (1 Attack … 6 Threat); Quick has no type id.
 -- Bar buttons enter click-to-place mode; key bindings fire /ping [@cursor] immediately.
 ns.Data.PING_TYPES = {
