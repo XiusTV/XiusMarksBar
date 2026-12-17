@@ -2402,10 +2402,29 @@ function XMB:EnsureFlywheel()
     end
 end
 
+function FW.OnCombatEnter()
+    -- Keep open wheels usable in combat. Only clear insecure click bookkeeping.
+    S.hasPendingClick = false
+    S.lastClick.kind = nil
+    S.targetFrameClickAt = 0
+    S.targetFramePulseAt = 0
+    S.targetFrameLeftWasDown = false
+    if XMB.flywheelEsc and XMB.flywheelEsc:IsShown() then
+        XMB.flywheelEsc:Hide()
+    end
+    FW.StopTargetFrameOnUpdate()
+    XMB.markUnit = "target"
+    FW.QueueFlywheelResume()
+end
+
 watcher:RegisterEvent("ADDON_LOADED")
 watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
 watcher:RegisterEvent("PLAYER_LEAVING_WORLD")
-watcher:RegisterEvent("PLAYER_REGEN_DISABLED")
+if _G.XiusCore and _G.XiusCore.RegisterCallback then
+    _G.XiusCore:RegisterCallback("XIUS_COMBAT_ENTER", FW, FW.OnCombatEnter)
+else
+    watcher:RegisterEvent("PLAYER_REGEN_DISABLED")
+end
 watcher:RegisterEvent("PLAYER_TARGET_CHANGED")
 pcall(watcher.RegisterEvent, watcher, "NAME_PLATE_UNIT_ADDED")
 -- GLOBAL_MOUSE_DOWN is armed by UpdateTargetFrameMonitor when the unit wheel is enabled.
@@ -2467,17 +2486,6 @@ watcher:SetScript("OnEvent", function(_, event, arg1)
             XMB:CloseFlywheel()
         end
     elseif event == "PLAYER_REGEN_DISABLED" then
-        -- Keep open wheels usable in combat. Only clear insecure click bookkeeping.
-        S.hasPendingClick = false
-        S.lastClick.kind = nil
-        S.targetFrameClickAt = 0
-        S.targetFramePulseAt = 0
-        S.targetFrameLeftWasDown = false
-        if XMB.flywheelEsc and XMB.flywheelEsc:IsShown() then
-            XMB.flywheelEsc:Hide()
-        end
-        FW.StopTargetFrameOnUpdate()
-        XMB.markUnit = "target"
-        FW.QueueFlywheelResume()
+        FW.OnCombatEnter()
     end
 end)

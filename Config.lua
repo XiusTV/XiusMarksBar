@@ -22,7 +22,7 @@ local match = string.match
 -- so the bar never disables itself silently.
 XMB.ADDON = ADDON
 XMB.TITLE = "Xius Marks Bar"
-XMB.VERSION = "1.8.0"
+XMB.VERSION = "1.9.0"
 XMB.DB_VERSION = 1
 
 -- Lua 5.1 packing tables (shared across files; keep file-scope locals well under 140).
@@ -112,8 +112,25 @@ function XMB:RunCombatQueue()
     end
 end
 
--- Runs fn now when out of lockdown; otherwise once on PLAYER_REGEN_ENABLED (keyed, coalesced).
--- The regen event is registered only while work is queued, so idle cost is zero.
+local function getCombatGate()
+    local cached = ns.State.combatGate
+    if cached ~= nil then
+        return cached or nil
+    end
+    local core = _G.XiusCore
+    if type(core) == "table" and type(core.UseService) == "function" then
+        local ok, svc = pcall(core.UseService, core, "CombatGate")
+        if ok and type(svc) == "table" then
+            ns.State.combatGate = svc
+            return svc
+        end
+    end
+    ns.State.combatGate = false
+    return nil
+end
+
+-- Runs fn now when out of lockdown; otherwise once on combat leave (keyed, coalesced).
+-- Prefers XiusCore CombatGate (single shared regen listener); falls back to a local regen frame.
 function XMB:DeferCombat(key, fn)
     if type(fn) ~= "function" then
         return false
@@ -126,6 +143,18 @@ function XMB:DeferCombat(key, fn)
         return true
     end
     local q = ns.State.combatQueue
+    local cg = getCombatGate()
+    if cg and type(cg.Defer) == "function" then
+        local k = key
+        if k == nil then
+            q.seq = q.seq + 1
+            k = q.seq
+        end
+        local ok = pcall(cg.Defer, cg, "XMB_" .. tostring(k), fn)
+        if ok then
+            return true
+        end
+    end
     if key == nil then
         q.seq = q.seq + 1
         key = q.seq

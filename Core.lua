@@ -3043,10 +3043,25 @@ function CF.OnTargetMarkTimer()
     CF.RunQueuedTargetMarkRefresh()
 end
 
+function CF.OnCombatEnter()
+    if XMB.moving then
+        XMB:StopMove()
+    end
+    -- Queue layout/visibility/scale until lockdown ends so combat never writes secure attributes.
+    if XMB.host then
+        CF.QueueBarRefresh()
+    end
+end
+
 eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+local useCoreCombat = _G.XiusCore and _G.XiusCore.RegisterCallback
+if useCoreCombat then
+    _G.XiusCore:RegisterCallback("XIUS_COMBAT_ENTER", CF, CF.OnCombatEnter)
+else
+    eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+end
 eventFrame:RegisterEvent("UI_SCALE_CHANGED")
 eventFrame:RegisterEvent("DISPLAY_SIZE_CHANGED")
 -- PLAYER_TARGET_CHANGED / RAID_TARGET_UPDATE arm only while the target-mark row is shown.
@@ -3115,12 +3130,6 @@ eventFrame:SetScript("OnEvent", function(_, event, name)
             CF.RunQueuedTargetMarkRefresh()
         end
     elseif event == "PLAYER_REGEN_DISABLED" then
-        if XMB.moving then
-            XMB:StopMove()
-        end
-        -- Queue layout/visibility/scale until lockdown ends so combat never writes secure attributes.
-        if XMB.host then
-            CF.QueueBarRefresh()
-        end
+        CF.OnCombatEnter()
     end
 end)
