@@ -22,7 +22,7 @@ local match = string.match
 -- so the bar never disables itself silently.
 XMB.ADDON = ADDON
 XMB.TITLE = "Xius Marks Bar"
-XMB.VERSION = "1.9.0"
+XMB.VERSION = "1.10.0"
 XMB.DB_VERSION = 1
 
 -- Lua 5.1 packing tables (shared across files; keep file-scope locals well under 140).
@@ -405,9 +405,9 @@ XMB.defaults = {
     flywheelUnits = true,
     flywheelWorld = true,
     flywheelPings = true,
-    -- Mark wheels: double left-click (optional Shift/Alt/Ctrl). Ping wheel: single modified click.
+    -- Mark wheels: double left-click (optional Shift/Alt/Ctrl). Ping wheel: modified double left-click.
     flywheelModifier = "NONE",
-    pingWheelModifier = "SHIFT",
+    pingWheelModifier = "SHIFT_DOUBLE",
     growthDirection = "AUTO",
     scale = 1,
 }
@@ -510,15 +510,23 @@ local function SanitizeDB(db, defaults, hadVisibility, wasGrouped, oldCountdown,
         and db.flywheelModifier ~= "CTRL_DOUBLE" then
         db.flywheelModifier = "NONE"
     end
-    -- Ping wheel uses single modified left-clicks (not double-click).
-    if db.pingWheelModifier ~= "SHIFT"
-        and db.pingWheelModifier ~= "ALT"
-        and db.pingWheelModifier ~= "CTRL" then
-        db.pingWheelModifier = "SHIFT"
+    -- Legacy ping-wheel single-click modifiers become double-click equivalents.
+    if db.pingWheelModifier == "SHIFT" then
+        db.pingWheelModifier = "SHIFT_DOUBLE"
+    elseif db.pingWheelModifier == "ALT" then
+        db.pingWheelModifier = "ALT_DOUBLE"
+    elseif db.pingWheelModifier == "CTRL" then
+        db.pingWheelModifier = "CTRL_DOUBLE"
+    end
+    -- Ping wheel uses modified double left-clicks.
+    if db.pingWheelModifier ~= "SHIFT_DOUBLE"
+        and db.pingWheelModifier ~= "ALT_DOUBLE"
+        and db.pingWheelModifier ~= "CTRL_DOUBLE" then
+        db.pingWheelModifier = "SHIFT_DOUBLE"
     end
     -- First-time ping-wheel install: avoid clashing with an existing Shift+Double mark trigger.
-    if not hadPingMod and db.flywheelModifier == "SHIFT_DOUBLE" and db.pingWheelModifier == "SHIFT" then
-        db.pingWheelModifier = "ALT"
+    if not hadPingMod and db.flywheelModifier == "SHIFT_DOUBLE" and db.pingWheelModifier == "SHIFT_DOUBLE" then
+        db.pingWheelModifier = "ALT_DOUBLE"
     end
     if not IsFiniteNumber(db.scale) then
         db.scale = 1

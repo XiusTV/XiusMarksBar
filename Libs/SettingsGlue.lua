@@ -41,9 +41,9 @@ local MODIFIER_ITEMS = {
 }
 
 local PING_MODIFIER_ITEMS = {
-    { value = "SHIFT", text = "Shift + Left-Click" },
-    { value = "ALT", text = "Alt + Left-Click" },
-    { value = "CTRL", text = "Ctrl + Left-Click" },
+    { value = "SHIFT_DOUBLE", text = "Shift + Double Left-Click" },
+    { value = "ALT_DOUBLE", text = "Alt + Double Left-Click" },
+    { value = "CTRL_DOUBLE", text = "Ctrl + Double Left-Click" },
 }
 
 local TARGET_MARK_KEYS = XMB.TARGET_MARK_KEYS or {}
@@ -304,16 +304,25 @@ local function BuildMarksAndWheelsTab(_, api)
 
     api:AddDropdown("Ping wheel trigger", PING_MODIFIER_ITEMS, function()
         local db = XMB.db
-        local mode = db and db.pingWheelModifier or "SHIFT"
-        if mode ~= "SHIFT" and mode ~= "ALT" and mode ~= "CTRL" then
-            return "SHIFT"
+        local mode = db and db.pingWheelModifier or "SHIFT_DOUBLE"
+        if mode == "SHIFT" then
+            return "SHIFT_DOUBLE"
+        end
+        if mode == "ALT" then
+            return "ALT_DOUBLE"
+        end
+        if mode == "CTRL" then
+            return "CTRL_DOUBLE"
+        end
+        if mode ~= "SHIFT_DOUBLE" and mode ~= "ALT_DOUBLE" and mode ~= "CTRL_DOUBLE" then
+            return "SHIFT_DOUBLE"
         end
         return mode
     end, function(value)
         if XMB.SetDBValue then
             XMB:SetDBValue("pingWheelModifier", value)
         end
-    end, "Single modified left-click (not double-click). Use a different key than the mark wheel if marks also use a modifier.")
+    end, "Double left-click opens the ping wheel. Shift/Alt/Ctrl must be held on both clicks.")
 end
 
 local function BuildTimersAndChecksTab(_, api)

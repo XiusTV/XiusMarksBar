@@ -2,6 +2,12 @@
 
 All notable changes to Xius Marks Bar are documented in this file.
 
+## 1.10.0
+
+### Changed
+- Radial ping wheel now triggers on Modifier + Double Left-Click (matching the mark wheel), with automatic migration for saved single-click modifier settings.
+- Updated ping wheel settings labels and descriptions.
+
 ## 1.8.0
 
 ### Changed

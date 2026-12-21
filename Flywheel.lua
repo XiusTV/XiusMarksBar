@@ -1,8 +1,8 @@
 --[[
     Xius Marks Bar - Flywheel.lua
     Mark wheels: double left-click (optional Shift/Alt/Ctrl) for target marks or world markers.
-    Ping wheel: separate single modified left-click (default Shift) on a unit or the ground.
-    Secure mark wheels open in combat via restricted snippets; ping wheel opens out of combat
+    Ping wheel: separate modified double left-click (default Shift) on a unit or the ground.
+    Secure mark and ping wheels open in combat via restricted snippets where supported
     (and via keybind). TargetFrame OnDoubleClick is WrapScript'd only so UnitPopup stays clean.
 ]]
 
@@ -49,6 +49,7 @@ local S = {
     monitorElapsed = 0,
     hasPendingClick = false,
     lastClick = { time = 0, kind = nil, guid = nil, unit = nil, x = 0, y = 0 },
+    pingClick = { time = 0, kind = nil, guid = nil, unit = nil, x = 0, y = 0 },
     pendingClick = { kind = nil, unit = nil, time = 0, x = 0, y = 0 },
     singleFocus = {},
     inUnitClickHook = false,
@@ -351,38 +352,52 @@ local UNIT_FRAME_OPEN_SNIPPET = [[
 if button ~= "LeftButton" then
   return
 end
-if control:GetAttribute("enabledUnit") == 0 then
-  return
-end
-local mode = control:GetAttribute("modifier") or "NONE"
 local shift = IsShiftKeyDown()
 local alt = IsAltKeyDown()
 local ctrl = IsControlKeyDown()
-if mode == "SHIFT_DOUBLE" then
-  if not (shift and not alt and not ctrl) then return end
-elseif mode == "ALT_DOUBLE" then
-  if not (alt and not shift and not ctrl) then return end
-elseif mode == "CTRL_DOUBLE" then
-  if not (ctrl and not shift and not alt) then return end
-elseif mode == "NONE" then
-  if shift or alt or ctrl then return end
-else
-  return
-end
-local wheel = control:GetFrameRef("unitwheel")
-local other = control:GetFrameRef("worldwheel")
-local ping = control:GetFrameRef("pingwheel")
-local block = control:GetFrameRef("block")
 local wf = control:GetFrameRef("worldframe")
 local ui = control:GetFrameRef("uiparent")
-if not wheel then
-  return
+local block = control:GetFrameRef("block")
+local unitWheel = control:GetFrameRef("unitwheel")
+local worldWheel = control:GetFrameRef("worldwheel")
+local pingWheel = control:GetFrameRef("pingwheel")
+local pmode = control:GetAttribute("pingModifier") or "SHIFT_DOUBLE"
+local okPing = false
+if control:GetAttribute("enabledPing") ~= 0 and pingWheel then
+  if pmode == "SHIFT_DOUBLE" then
+    okPing = shift and not alt and not ctrl
+  elseif pmode == "ALT_DOUBLE" then
+    okPing = alt and not shift and not ctrl
+  elseif pmode == "CTRL_DOUBLE" then
+    okPing = ctrl and not shift and not alt
+  end
 end
-if other and other:IsShown() then
-  other:Hide()
+local wheel, other1, other2
+if okPing then
+  wheel, other1, other2 = pingWheel, unitWheel, worldWheel
+else
+  if control:GetAttribute("enabledUnit") == 0 or not unitWheel then
+    return
+  end
+  local mode = control:GetAttribute("modifier") or "NONE"
+  if mode == "SHIFT_DOUBLE" then
+    if not (shift and not alt and not ctrl) then return end
+  elseif mode == "ALT_DOUBLE" then
+    if not (alt and not shift and not ctrl) then return end
+  elseif mode == "CTRL_DOUBLE" then
+    if not (ctrl and not shift and not alt) then return end
+  elseif mode == "NONE" then
+    if shift or alt or ctrl then return end
+  else
+    return
+  end
+  wheel, other1, other2 = unitWheel, worldWheel, pingWheel
 end
-if ping and ping:IsShown() then
-  ping:Hide()
+if other1 and other1:IsShown() then
+  other1:Hide()
+end
+if other2 and other2:IsShown() then
+  other2:Hide()
 end
 wheel:SetScale(1)
 wheel:SetAlpha(1)
@@ -464,23 +479,9 @@ local WORLD_FRAME_DOUBLE_SNIPPET = [[
 if button ~= "LeftButton" then
   return
 end
-local mode = control:GetAttribute("modifier") or "NONE"
 local shift = IsShiftKeyDown()
 local alt = IsAltKeyDown()
 local ctrl = IsControlKeyDown()
-local okMod = false
-if mode == "SHIFT_DOUBLE" then
-  okMod = shift and not alt and not ctrl
-elseif mode == "ALT_DOUBLE" then
-  okMod = alt and not shift and not ctrl
-elseif mode == "CTRL_DOUBLE" then
-  okMod = ctrl and not shift and not alt
-elseif mode == "NONE" then
-  okMod = not shift and not alt and not ctrl
-end
-if not okMod then
-  return
-end
 local wf = control:GetFrameRef("worldframe")
 local ui = control:GetFrameRef("uiparent")
 if not (wf and ui) then
@@ -492,24 +493,53 @@ if not (nx and ny) then
 end
 local px = nx * ui:GetWidth()
 local py = ny * ui:GetHeight()
-local hasMouseover = SecureCmdOptionParse("[@mouseover,exists] 1; 0") == "1"
 local unitWheel = control:GetFrameRef("unitwheel")
 local worldWheel = control:GetFrameRef("worldwheel")
 local pingWheel = control:GetFrameRef("pingwheel")
 local block = control:GetFrameRef("block")
-local wheel, other
-if hasMouseover and control:GetAttribute("enabledUnit") ~= 0 and unitWheel then
-  wheel, other = unitWheel, worldWheel
-elseif control:GetAttribute("enabledWorld") ~= 0 and worldWheel then
-  wheel, other = worldWheel, unitWheel
+local pmode = control:GetAttribute("pingModifier") or "SHIFT_DOUBLE"
+local okPing = false
+if control:GetAttribute("enabledPing") ~= 0 and pingWheel then
+  if pmode == "SHIFT_DOUBLE" then
+    okPing = shift and not alt and not ctrl
+  elseif pmode == "ALT_DOUBLE" then
+    okPing = alt and not shift and not ctrl
+  elseif pmode == "CTRL_DOUBLE" then
+    okPing = ctrl and not shift and not alt
+  end
+end
+local wheel, other1, other2
+if okPing then
+  wheel, other1, other2 = pingWheel, unitWheel, worldWheel
 else
-  return
+  local mode = control:GetAttribute("modifier") or "NONE"
+  local okMod = false
+  if mode == "SHIFT_DOUBLE" then
+    okMod = shift and not alt and not ctrl
+  elseif mode == "ALT_DOUBLE" then
+    okMod = alt and not shift and not ctrl
+  elseif mode == "CTRL_DOUBLE" then
+    okMod = ctrl and not shift and not alt
+  elseif mode == "NONE" then
+    okMod = not shift and not alt and not ctrl
+  end
+  if not okMod then
+    return
+  end
+  local hasMouseover = SecureCmdOptionParse("[@mouseover,exists] 1; 0") == "1"
+  if hasMouseover and control:GetAttribute("enabledUnit") ~= 0 and unitWheel then
+    wheel, other1, other2 = unitWheel, worldWheel, pingWheel
+  elseif control:GetAttribute("enabledWorld") ~= 0 and worldWheel then
+    wheel, other1, other2 = worldWheel, unitWheel, pingWheel
+  else
+    return
+  end
 end
-if other and other:IsShown() then
-  other:Hide()
+if other1 and other1:IsShown() then
+  other1:Hide()
 end
-if pingWheel and pingWheel:IsShown() then
-  pingWheel:Hide()
+if other2 and other2:IsShown() then
+  other2:Hide()
 end
 wheel:SetScale(1)
 wheel:SetAlpha(1)
@@ -1045,6 +1075,8 @@ end
 function XMB:ForceCloseFlywheel()
     S.hasPendingClick = false
     S.lastClick.kind = nil
+    S.pingClick.kind = nil
+    S.pingClick.time = 0
     S.targetFrameClickAt = 0
     S.targetFramePulseAt = 0
     S.targetFrameLeftWasDown = false
@@ -1395,11 +1427,20 @@ function FW.NormalizedFlywheelModifier(db)
 end
 
 function FW.NormalizedPingWheelModifier(db)
-    local mode = db and db.pingWheelModifier or "SHIFT"
-    if mode == "SHIFT" or mode == "ALT" or mode == "CTRL" then
+    local mode = db and db.pingWheelModifier or "SHIFT_DOUBLE"
+    if mode == "SHIFT" then
+        return "SHIFT_DOUBLE"
+    end
+    if mode == "ALT" then
+        return "ALT_DOUBLE"
+    end
+    if mode == "CTRL" then
+        return "CTRL_DOUBLE"
+    end
+    if mode == "SHIFT_DOUBLE" or mode == "ALT_DOUBLE" or mode == "CTRL_DOUBLE" then
         return mode
     end
-    return "SHIFT"
+    return "SHIFT_DOUBLE"
 end
 
 -- Mark wheels: every mode opens on double left-click. Modifier modes need that key on both clicks.
@@ -1420,19 +1461,19 @@ function FW.FlywheelModifierMatches(db)
     return not shift and not alt and not ctrl
 end
 
--- Ping wheel: single left-click with exactly one configured modifier held.
+-- Ping wheel: double left-click with exactly one configured modifier held on both clicks.
 function FW.PingWheelModifierMatches(db)
     local mode = FW.NormalizedPingWheelModifier(db)
     local shift = FW.KeyIsDown(IsShiftKeyDown)
     local alt = FW.KeyIsDown(IsAltKeyDown)
     local ctrl = FW.KeyIsDown(IsControlKeyDown)
-    if mode == "SHIFT" then
+    if mode == "SHIFT_DOUBLE" then
         return shift and not alt and not ctrl
     end
-    if mode == "ALT" then
+    if mode == "ALT_DOUBLE" then
         return alt and not shift and not ctrl
     end
-    if mode == "CTRL" then
+    if mode == "CTRL_DOUBLE" then
         return ctrl and not shift and not alt
     end
     return false
@@ -1456,10 +1497,55 @@ function XMB:NotePingWheelClick(kind, unit)
         kind = "world"
         unit = nil
     end
+    local now = FW.Clock()
+    local x, y = FW.CursorRaw()
+    local dt = now - (S.pingClick.time or 0)
+    if dt < C.SAME_CLICK and S.pingClick.kind == kind then
+        if kind == "unit" and FW.UnitIsReal(unit) then
+            S.pingClick.unit = unit
+            S.pingClick.guid = FW.ReadableGUID(unit)
+        end
+        return true
+    end
+    local guid = (kind == "unit" and FW.ReadableGUID(unit)) or nil
+    local prevKind = S.pingClick.kind
+    local prevUnit = S.pingClick.unit
+    local prevGuid = S.pingClick.guid
+    local prevX, prevY = S.pingClick.x, S.pingClick.y
+    local close = prevKind
+        and dt <= C.DOUBLE_WINDOW
+        and dt > C.SAME_CLICK
+        and not FW.MovedTooFar(x, y, prevX, prevY)
+
+    S.pingClick.time = now
+    S.pingClick.kind = kind
+    S.pingClick.unit = unit
+    S.pingClick.guid = guid
+    S.pingClick.x = x
+    S.pingClick.y = y
     -- Do not count this click toward the mark-wheel double-click window.
     S.lastClick.kind = nil
     S.hasPendingClick = false
-    self:OpenPingFlywheel(kind, unit)
+
+    if not close then
+        return true
+    end
+    S.pingClick.kind = nil
+    S.pingClick.time = 0
+    if prevKind == "unit" and kind == "world" then
+        if not FW.MovedTooFar(x, y, prevX, prevY, 24) and FW.UnitIsReal("target") then
+            self:OpenPingFlywheel("unit", "target")
+        else
+            self:OpenPingFlywheel("world")
+        end
+    elseif kind == "unit" and prevKind == "unit" then
+        if guid and prevGuid and not FW.SafeSame(guid, prevGuid) then
+            return true
+        end
+        self:OpenPingFlywheel("unit", unit or prevUnit)
+    else
+        self:OpenPingFlywheel("world")
+    end
     return true
 end
 
@@ -1471,7 +1557,7 @@ function XMB:NoteFlywheelClick(kind, unit)
     if not db then
         return
     end
-    -- Ping wheel wins on its single-click modifier so it stays separate from mark double-clicks.
+    -- Ping wheel wins on its double-click modifier so it stays separate from mark double-clicks.
     if self:NotePingWheelClick(kind, unit) then
         return
     end
@@ -1666,7 +1752,7 @@ function FW.OnTargetFrameLeftEdge()
     end
     local unit = FW.StaticUnitFrameUnderCursor(true)
     if unit then
-        -- Ping wheel is a single modified click; mark wheel still needs a double-click.
+        -- Ping wheel requires a modified double left-click; mark wheel uses its own trigger.
         if XMB.NotePingWheelClick and XMB:NotePingWheelClick("unit", unit) then
             S.targetFrameClickAt = 0
             S.targetFrameClickUnit = nil
@@ -2225,7 +2311,7 @@ function FW.NoteWorldShiftDouble()
         S.worldShiftAt = 0
         return
     end
-    -- Single-click ping wheel (separate from mark double-click).
+    -- Modified double-click ping wheel (separate from mark double-click).
     if db.flywheelPings ~= false then
         if FW.UnitIsReal("mouseover") then
             if XMB:NotePingWheelClick("unit", "mouseover") then
@@ -2406,6 +2492,8 @@ function FW.OnCombatEnter()
     -- Keep open wheels usable in combat. Only clear insecure click bookkeeping.
     S.hasPendingClick = false
     S.lastClick.kind = nil
+    S.pingClick.kind = nil
+    S.pingClick.time = 0
     S.targetFrameClickAt = 0
     S.targetFramePulseAt = 0
     S.targetFrameLeftWasDown = false
@@ -2450,6 +2538,8 @@ watcher:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "PLAYER_LEAVING_WORLD" then
         S.hasPendingClick = false
         S.lastClick.kind = nil
+        S.pingClick.kind = nil
+        S.pingClick.time = 0
         S.targetFrameClickAt = 0
         S.targetFramePulseAt = 0
         FW.SetTargetFrameGlobalMouse(false)
