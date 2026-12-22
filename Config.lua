@@ -42,6 +42,7 @@ function XMB:SecretSvc()
     end
 end
 
+---@secret-guard value is-secret
 local function IsSecret(value)
     if value == nil then
         return false

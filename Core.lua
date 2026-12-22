@@ -1716,7 +1716,7 @@ function XMB:RefreshTargetMarks()
     if type(GetRaidTargetIndex) == "function" then
         local ok, value = pcall(GetRaidTargetIndex, "target")
         -- Secret/nil mark indices must never enter arithmetic.
-        if ok and not IsSecret(value) and IsFiniteNumber(value) and value > 0 and value <= 8 then
+        if ok and canaccessvalue(value) and IsFiniteNumber(value) and value > 0 and value <= 8 then
             markIndex = value
         end
     end
