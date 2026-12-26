@@ -22,7 +22,7 @@ local match = string.match
 -- so the bar never disables itself silently.
 XMB.ADDON = ADDON
 XMB.TITLE = "Xius Marks Bar"
-XMB.VERSION = "1.10.0"
+XMB.VERSION = "1.11.0"
 XMB.DB_VERSION = 1
 
 -- Lua 5.1 packing tables (shared across files; keep file-scope locals well under 140).
@@ -403,6 +403,8 @@ XMB.defaults = {
     showTarget = false,
     showWorld = false,
     showPing = false,
+    -- Which drawer opens on login: marks (target), world, ping, or none.
+    loginBar = "marks",
     flywheelUnits = true,
     flywheelWorld = true,
     flywheelPings = true,
@@ -496,6 +498,9 @@ local function SanitizeDB(db, defaults, hadVisibility, wasGrouped, oldCountdown,
     end
     if db.growthDirection ~= "UP" and db.growthDirection ~= "DOWN" then
         db.growthDirection = "AUTO"
+    end
+    if db.loginBar ~= "world" and db.loginBar ~= "ping" and db.loginBar ~= "none" then
+        db.loginBar = "marks"
     end
     -- Legacy mark-wheel single-click modifiers become double-click equivalents.
     if db.flywheelModifier == "SHIFT" then
@@ -632,6 +637,16 @@ function XMB:SetDBValue(key, value)
         db.visibility = on and "group" or "always"
     elseif key == "enabled" then
         db.enabled = value ~= false
+    elseif key == "loginBar" then
+        if value ~= "world" and value ~= "ping" and value ~= "none" then
+            value = "marks"
+        end
+        db.loginBar = value
+        if self.ApplyLoginBar then
+            self:ApplyLoginBar()
+        end
+        self:NotifySettingsChanged()
+        return
     else
         db[key] = value
     end
@@ -667,6 +682,9 @@ function XMB:ResetToDefaults()
     end
     if self.ApplyFlywheelSettings then
         self:ApplyFlywheelSettings()
+    end
+    if self.ApplyLoginBar then
+        self:ApplyLoginBar()
     end
     self:NotifySettingsChanged()
     local Lib = _G.XiusCoreSettingsLib

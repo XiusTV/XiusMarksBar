@@ -15,6 +15,7 @@ Settings live inside **Xius Core**. Open them with `/xmarks` or from the `/xius`
 - **Radial flywheels** — Cursor-centered wheels for target marks and world markers (Shift + double-click by default; keybinds work in combat)
 - **Pull timers** — Built-in 5 / 10 / 20 second countdown buttons with cancel-on-reclick
 - **Ready check** — Quick ready-check control on the bar
+- **Login row** — Opens target marks by default; settings can start on world markers, pings, or collapsed
 - **Smart visibility** — Auto-show when leading/assisting or based on your group rules
 - **Layout controls** — Horizontal/vertical growth, scale, spacing, lock, and collapse
 - **Key bindings** — Bind individual marks, clears, and both wheels from options or Key Bindings

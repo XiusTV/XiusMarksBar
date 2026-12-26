@@ -44,6 +44,7 @@ local S = {
     layoutQueued = false,
     visibilityQueued = false,
     lastWorldNoticeAt = -10,
+    lastTargetNoticeAt = -10,
     markWatchOn = nil,
     inRightClickHook = false,
     fontPath = nil,
@@ -70,6 +71,7 @@ local IsInRaid = IsInRaid
 local IsInInstance = IsInInstance
 local UnitIsGroupLeader = UnitIsGroupLeader
 local UnitIsGroupAssistant = UnitIsGroupAssistant
+local UnitExists = UnitExists
 local GetRaidTargetIndex = GetRaidTargetIndex
 local GetPhysicalScreenSize = GetPhysicalScreenSize
 local CreateColor = CreateColor
@@ -440,6 +442,57 @@ function CF.MakeButton(parent, name, template, width, skipSkin)
         btn.xmbSkinned = true
     end
     return btn
+end
+
+-- Pre-arms a SecureActionButtonTemplate with Blizzard's native SECURE_ACTIONS.raidtarget
+-- (Blizzard_FrameXML/SecureTemplates.lua). Unlike /tm (which is registered as an insecure
+-- SlashCmdList entry in WoW: Forever and fails under restricted SetRaidTarget), type="raidtarget"
+-- executes SetRaidTarget directly inside Blizzard's untainted secure action path.
+function CF.ArmRaidTarget(btn, marker, clearOnRight)
+    if not btn or CF.CombatLocked() then
+        return
+    end
+    btn:RegisterForClicks("AnyDown", "AnyUp")
+    btn:SetAttribute("useOnKeyDown", false)
+    btn:SetAttribute("checkselfcast", false)
+    btn:SetAttribute("checkfocuscast", false)
+    btn:SetAttribute("unit", "target")
+    btn:SetAttribute("type", "raidtarget")
+    btn:SetAttribute("type1", "raidtarget")
+    btn:SetAttribute("*type1", "raidtarget")
+    btn:SetAttribute("macrotext", nil)
+    btn:SetAttribute("macrotext1", nil)
+    btn:SetAttribute("*macrotext1", nil)
+    if marker and marker > 0 then
+        btn:SetAttribute("marker", marker)
+        btn:SetAttribute("marker1", marker)
+        btn:SetAttribute("*marker1", marker)
+        btn:SetAttribute("action", "toggle")
+        btn:SetAttribute("action1", "toggle")
+        btn:SetAttribute("*action1", "toggle")
+    else
+        btn:SetAttribute("marker", nil)
+        btn:SetAttribute("marker1", nil)
+        btn:SetAttribute("*marker1", nil)
+        btn:SetAttribute("action", "clear")
+        btn:SetAttribute("action1", "clear")
+        btn:SetAttribute("*action1", "clear")
+    end
+    if clearOnRight then
+        btn:SetAttribute("type2", "raidtarget")
+        btn:SetAttribute("*type2", "raidtarget")
+        btn:SetAttribute("action2", "clear")
+        btn:SetAttribute("*action2", "clear")
+        btn:SetAttribute("macrotext2", nil)
+        btn:SetAttribute("*macrotext2", nil)
+    else
+        btn:SetAttribute("type2", "")
+        btn:SetAttribute("*type2", "")
+        btn:SetAttribute("action2", nil)
+        btn:SetAttribute("*action2", nil)
+        btn:SetAttribute("macrotext2", nil)
+        btn:SetAttribute("*macrotext2", nil)
+    end
 end
 
 -- Pre-arms a SecureActionButtonTemplate with slash macros. Writes are illegal in combat.
@@ -926,6 +979,29 @@ function CF.SafeBool(fn, ...)
         return false
     end
     return val and true or false
+end
+
+function XMB:NotifyTargetMarkerRequirement(unit)
+    local now = CF.Now()
+    if now - S.lastTargetNoticeAt < 3 then
+        return
+    end
+    local targetUnit = (type(unit) == "string" and unit ~= "") and unit or "target"
+    if type(UnitExists) == "function" then
+        local ok, exists = pcall(UnitExists, targetUnit)
+        if ok and not IsSecret(exists) and not exists then
+            S.lastTargetNoticeAt = now
+            self:Print("No target selected to mark.")
+            return
+        end
+    end
+    if IsInRaid and CF.SafeBool(IsInRaid) then
+        local canMark = CF.SafeBool(UnitIsGroupLeader, "player") or CF.SafeBool(UnitIsGroupAssistant, "player")
+        if not canMark then
+            S.lastTargetNoticeAt = now
+            self:Print("Target markers in a raid require leader or assistant permission.")
+        end
+    end
 end
 
 function XMB:NotifyWorldMarkerRequirement()
@@ -2285,6 +2361,33 @@ function XMB:SetRows(showTarget, showWorld, showPing)
     self:UpdateDrawer()
 end
 
+-- Login opens the drawer chosen in settings (target marks by default), not the last drawer used.
+function CF.LoginBarChoice(db)
+    local choice = db and db.loginBar
+    if choice == "world" or choice == "ping" or choice == "none" then
+        return choice
+    end
+    return "marks"
+end
+
+function XMB:ApplyLoginBar()
+    local db = self.db
+    local choice = CF.LoginBarChoice(db)
+    if db then
+        db.loginBar = choice
+    end
+    local showT = choice == "marks" and (not db or db.enableTargetMarks ~= false)
+    local showW = choice == "world" and (not db or db.enableWorldMarks ~= false)
+    local showP = choice == "ping" and (not db or db.enablePings ~= false)
+    self.showTargetRow = showT and true or false
+    self.showWorldRow = showW and true or false
+    self.showPingRow = showP and true or false
+    if not self.host then
+        return
+    end
+    self:SetRows(self.showTargetRow, self.showWorldRow, self.showPingRow)
+end
+
 function XMB:ResetPosition()
     if not self.db or not self.host then
         return false
@@ -2449,7 +2552,6 @@ function XMB:CreateUI()
         return
     end
 
-    local db = self.db
     -- Secure attribute writes collected here run at the end of the build (or after lockdown).
     local arm = {}
 
@@ -2459,6 +2561,7 @@ function XMB:CreateUI()
         self.host = host
         self.uiReady = true
         self.barFailed = nil
+        self:ApplyLoginBar()
         self:ApplyScale()
         self:Layout()
         self:ApplyVisibility()
@@ -2715,20 +2818,23 @@ function XMB:CreateUI()
         btn:SetPoint("LEFT", row, "LEFT", PAD + (index - 1) * (C.MARK + GAP), 0)
     end
 
-    -- Target marks use /tm macros (never SetRaidTarget from addon Lua). Parent row stays a plain
-    -- Frame so Show/Hide still works in combat; these secure children are never shown/hidden alone.
+    -- Target marks use Blizzard's native secure "raidtarget" action type (executes SetRaidTarget
+    -- inside untainted SecureTemplates.lua; works in combat and avoids insecure /tm).
     local function ArmRaidTargetNow(btn, marker, clearOnRight)
-        if marker and marker > 0 then
-            local place = "/tm " .. marker
-            CF.ArmMacro(btn, place, clearOnRight and "/tm 0" or nil)
-        else
-            CF.ArmMacro(btn, "/tm 0")
-        end
+        CF.ArmRaidTarget(btn, marker, clearOnRight)
     end
     local function ArmRaidTarget(btn, marker, clearOnRight)
         btn.markIndex = marker
         arm[#arm + 1] = function()
             ArmRaidTargetNow(btn, marker, clearOnRight)
+        end
+        if not btn.xmbTargetNoticeHooked then
+            btn:HookScript("PostClick", function(_, button, down)
+                if not down and (button == "LeftButton" or (clearOnRight and button == "RightButton")) then
+                    XMB:NotifyTargetMarkerRequirement("target")
+                end
+            end)
+            btn.xmbTargetNoticeHooked = true
         end
     end
 
@@ -2885,9 +2991,7 @@ function XMB:CreateUI()
     end
 
     self.growUp = self:ResolveGrowUp()
-    self.showTargetRow = (db.showTarget == true)
-    self.showWorldRow = (db.showWorld == true)
-    self.showPingRow = (db.showPing == true)
+    self:ApplyLoginBar()
 
     host.xmbBuilt = true
     self.host = host

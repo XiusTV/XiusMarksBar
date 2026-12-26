@@ -645,8 +645,9 @@ function FW.PaintMark(icon, index)
 end
 
 function FW.ArmMark(btn, kind, marker)
-    -- Protected SetRaidTarget / PlaceRaidMarker calls are forbidden from addon Lua
-    -- (ADDON_ACTION_FORBIDDEN UNKNOWN). Every spoke is a secure /tm or /wm macro.
+    -- World markers use secure /wm and /cwm macros (CheckAddSecureSlashCommand).
+    -- Target marks use Blizzard's native SECURE_ACTIONS.raidtarget (type="raidtarget"),
+    -- which executes SetRaidTarget directly inside untainted SecureTemplates.lua.
     -- useOnKeyDown=false so AnyDown+AnyUp only fires once on release.
     if not btn or FW.CombatLocked() then
         return
@@ -659,8 +660,8 @@ function FW.ArmMark(btn, kind, marker)
         btn:SetMouseClickEnabled(true)
     end
     btn:EnableMouse(true)
-    local macro
     if kind == "world" then
+        local macro
         if marker and marker > 0 then
             -- /wm N (no [@cursor]) arms the green ground-target reticle for precise placement.
             -- Clear-all uses "all" (Forever ignores "0").
@@ -669,24 +670,46 @@ function FW.ArmMark(btn, kind, marker)
         else
             macro = "/cwm all"
         end
+        btn.xmbTargetMarker = nil
+        btn:SetAttribute("type", "macro")
+        btn:SetAttribute("type1", "macro")
+        btn:SetAttribute("*type1", "macro")
+        btn:SetAttribute("macrotext", macro)
+        btn:SetAttribute("macrotext1", macro)
+        btn:SetAttribute("*macrotext1", macro)
     else
+        btn.xmbTargetMarker = true
+        btn.xmbWorldMarker = nil
+        btn:SetAttribute("unit", "target")
+        btn:SetAttribute("type", "raidtarget")
+        btn:SetAttribute("type1", "raidtarget")
+        btn:SetAttribute("*type1", "raidtarget")
+        btn:SetAttribute("macrotext", nil)
+        btn:SetAttribute("macrotext1", nil)
+        btn:SetAttribute("*macrotext1", nil)
         if marker and marker > 0 then
-            macro = "/tm " .. marker
+            btn:SetAttribute("marker", marker)
+            btn:SetAttribute("marker1", marker)
+            btn:SetAttribute("*marker1", marker)
+            btn:SetAttribute("action", "toggle")
+            btn:SetAttribute("action1", "toggle")
+            btn:SetAttribute("*action1", "toggle")
         else
-            macro = "/tm 0"
+            btn:SetAttribute("marker", nil)
+            btn:SetAttribute("marker1", nil)
+            btn:SetAttribute("*marker1", nil)
+            btn:SetAttribute("action", "clear")
+            btn:SetAttribute("action1", "clear")
+            btn:SetAttribute("*action1", "clear")
         end
     end
-    btn:SetAttribute("type", "macro")
-    btn:SetAttribute("type1", "macro")
-    btn:SetAttribute("*type1", "macro")
-    btn:SetAttribute("macrotext", macro)
-    btn:SetAttribute("macrotext1", macro)
-    btn:SetAttribute("*macrotext1", macro)
     -- Right click has no mark. It only closes the wheel.
-    btn:SetAttribute("type2", "macro")
-    btn:SetAttribute("*type2", "macro")
-    btn:SetAttribute("macrotext2", "")
-    btn:SetAttribute("*macrotext2", "")
+    btn:SetAttribute("type2", "")
+    btn:SetAttribute("*type2", "")
+    btn:SetAttribute("action2", nil)
+    btn:SetAttribute("*action2", nil)
+    btn:SetAttribute("macrotext2", nil)
+    btn:SetAttribute("*macrotext2", nil)
     btn.xmbWheelMark = true
     if XMB.BindSpokePostClick then
         XMB.BindSpokePostClick(btn)
@@ -888,7 +911,6 @@ function XMB:RefreshFlywheelPortrait(unit)
 end
 
 function XMB:UseMarkUnit(unit)
-    -- Spokes use /tm macros (current target). No SetAttribute writes are needed.
     local resolved = "target"
     if FW.IsStableUnitToken(unit) and FW.UnitIsReal(unit) then
         resolved = unit
@@ -896,7 +918,21 @@ function XMB:UseMarkUnit(unit)
         resolved = "target"
     end
     self.markUnit = resolved
+    if FW.CombatLocked() then
+        self.pendingMarkUnit = true
+        FW.QueueFlywheelResume()
+        return resolved
+    end
     self.pendingMarkUnit = nil
+    local list = self.flywheelUnitButtons
+    if list then
+        for i = 1, #list do
+            local btn = list[i]
+            if btn and btn.SetAttribute then
+                btn:SetAttribute("unit", resolved)
+            end
+        end
+    end
     return resolved
 end
 
@@ -2373,6 +2409,8 @@ function FW.BindSpokePostClick(btn)
         end
         if self.xmbWorldMarker and button == "LeftButton" and XMB.NotifyWorldMarkerRequirement then
             XMB:NotifyWorldMarkerRequirement()
+        elseif self.xmbTargetMarker and button == "LeftButton" and XMB.NotifyTargetMarkerRequirement then
+            XMB:NotifyTargetMarkerRequirement(XMB.markUnit or "target")
         end
         if not self.xmbWheelMark then
             return

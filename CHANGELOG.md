@@ -2,6 +2,17 @@
 
 All notable changes to Xius Marks Bar are documented in this file.
 
+## 1.11.0
+
+### Added
+- Login now opens the target marks row by default.
+- Settings option **Open on login** to start on target marks, world markers, pings, or with every row collapsed.
+- Chat notices when a target mark is clicked with no target, or without raid leader or assistant permission.
+
+### Changed
+- The bar no longer reopens whichever drawer was last used before logout.
+- Target marks use Blizzard's secure raid-target action so marking works in combat.
+
 ## 1.10.0
 
 ### Changed

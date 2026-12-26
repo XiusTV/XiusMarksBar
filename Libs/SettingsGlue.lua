@@ -33,6 +33,13 @@ local ORIENTATION_ITEMS = {
     { value = "DOWN", text = "Always Expand Down" },
 }
 
+local LOGIN_BAR_ITEMS = {
+    { value = "marks", text = "Target marks" },
+    { value = "world", text = "World markers" },
+    { value = "ping", text = "Pings" },
+    { value = "none", text = "None (collapsed)" },
+}
+
 local MODIFIER_ITEMS = {
     { value = "NONE", text = "Double Left-Click" },
     { value = "SHIFT_DOUBLE", text = "Shift + Double Left-Click" },
@@ -79,6 +86,19 @@ local function BuildGeneralTab(_, api)
     end, function(value)
         SetFlag("enabled", value)
     end, "Hides the whole bar. Key bindings and the mark wheels stay available.")
+
+    api:AddDropdown("Open on login", LOGIN_BAR_ITEMS, function()
+        local db = XMB.db
+        local choice = db and db.loginBar
+        if choice == "world" or choice == "ping" or choice == "none" then
+            return choice
+        end
+        return "marks"
+    end, function(value)
+        if XMB.SetDBValue then
+            XMB:SetDBValue("loginBar", value)
+        end
+    end, "Which row opens when you log in. Target marks is the default. You can still switch rows during play.")
 
     api:AddDropdown("Visibility", VISIBILITY_ITEMS, function()
         local db = XMB.db
