@@ -444,10 +444,40 @@ function CF.MakeButton(parent, name, template, width, skipSkin)
     return btn
 end
 
+local function SlashCmd(globalName, fallback)
+    local raw = _G[globalName]
+    if type(raw) == "string" and raw ~= "" then
+        return raw
+    end
+    return fallback
+end
+
+function CF.TargetMarkerMacro(marker)
+    local cmd = SlashCmd("SLASH_TARGET_MARKER1", "/tm")
+    if marker and marker > 0 then
+        return cmd .. " !" .. tostring(marker)
+    end
+    return cmd .. " 0"
+end
+
+function CF.WorldMarkerMacro(marker, clear)
+    if clear then
+        local ccmd = SlashCmd("SLASH_CLEAR_WORLD_MARKER1", "/cwm")
+        if marker and marker > 0 then
+            return ccmd .. " " .. tostring(marker)
+        end
+        return ccmd .. " " .. (type(_G.ALL) == "string" and _G.ALL ~= "" and _G.ALL or "all")
+    end
+    return SlashCmd("SLASH_WORLD_MARKER1", "/wm") .. " " .. tostring(marker)
+end
+
+function CF.PingSlash()
+    return SlashCmd("SLASH_PING1", "/ping")
+end
+
 -- Pre-arms a SecureActionButtonTemplate with Blizzard's native SECURE_ACTIONS.raidtarget
--- (Blizzard_FrameXML/SecureTemplates.lua). Unlike /tm (which is registered as an insecure
--- SlashCmdList entry in WoW: Forever and fails under restricted SetRaidTarget), type="raidtarget"
--- executes SetRaidTarget directly inside Blizzard's untainted secure action path.
+-- (Blizzard_FrameXML/SecureTemplates.lua). Uses action="set" (equivalent to /tm !N) so clicking
+-- an already-marked target never accidentally toggles the mark off mid-pull; right-click clears.
 function CF.ArmRaidTarget(btn, marker, clearOnRight)
     if not btn or CF.CombatLocked() then
         return
@@ -467,9 +497,9 @@ function CF.ArmRaidTarget(btn, marker, clearOnRight)
         btn:SetAttribute("marker", marker)
         btn:SetAttribute("marker1", marker)
         btn:SetAttribute("*marker1", marker)
-        btn:SetAttribute("action", "toggle")
-        btn:SetAttribute("action1", "toggle")
-        btn:SetAttribute("*action1", "toggle")
+        btn:SetAttribute("action", "set")
+        btn:SetAttribute("action1", "set")
+        btn:SetAttribute("*action1", "set")
     else
         btn:SetAttribute("marker", nil)
         btn:SetAttribute("marker1", nil)
@@ -559,9 +589,10 @@ if not placer then
   return true
 end
 local id = self:GetAttribute("xmbPingId")
-local macro = "/ping [@cursor]"
+local slash = self:GetAttribute("xmbPingSlash") or "/ping"
+local macro = slash .. " [@cursor]"
 if id and id ~= "" then
-  macro = "/ping [@cursor] " .. id
+  macro = slash .. " [@cursor] " .. id
 end
 placer:SetAttribute("type", "macro")
 placer:SetAttribute("type1", "macro")
@@ -681,12 +712,14 @@ function CF.ArmPingSelector(btn, spec, placer, pingRow)
         return
     end
     local id = spec.pingId and tostring(spec.pingId) or ""
-    local targetMacro = (id ~= "") and ("/ping [@target,exists] " .. id) or "/ping [@target,exists]"
+    local pingSlash = CF.PingSlash()
+    local targetMacro = (id ~= "") and (pingSlash .. " [@target,exists] " .. id) or (pingSlash .. " [@target,exists]")
     btn:RegisterForClicks("AnyUp")
     btn:SetAttribute("useOnKeyDown", false)
     btn:SetAttribute("checkselfcast", false)
     btn:SetAttribute("checkfocuscast", false)
     btn:SetAttribute("xmbPingId", id)
+    btn:SetAttribute("xmbPingSlash", pingSlash)
     -- Left click is handled by PreClick place mode (no type1 macro).
     btn:SetAttribute("type", "")
     btn:SetAttribute("type1", "")
@@ -731,10 +764,83 @@ function CF.ArmPingKeyMacro(btn, spec)
     if not btn or not spec or CF.CombatLocked() then
         return
     end
+    local pingSlash = CF.PingSlash()
     if spec.pingId then
-        CF.ArmMacro(btn, "/ping [@cursor] " .. spec.pingId)
+        CF.ArmMacro(btn, pingSlash .. " [@cursor] " .. spec.pingId)
     else
-        CF.ArmMacro(btn, "/ping [@cursor]")
+        CF.ArmMacro(btn, pingSlash .. " [@cursor]")
+    end
+end
+
+function XMB:BroadcastTimer(kind, seconds)
+    local sec = tonumber(seconds) or 0
+    if sec < 0 then
+        sec = 0
+    end
+    sec = floor(sec + 0.5)
+    local chatInfo = _G.C_ChatInfo
+    if not (chatInfo and type(chatInfo.SendAddonMessage) == "function") then
+        return false
+    end
+    if type(chatInfo.InChatMessagingLockdown) == "function" then
+        local okLock, locked = pcall(chatInfo.InChatMessagingLockdown)
+        if okLock and locked and not XMB.IsSecret(locked) then
+            return false
+        end
+    end
+    local channel, target
+    if _G.IsInRaid and _G.IsInRaid() then
+        channel = "RAID"
+    elseif _G.IsInGroup and _G.LE_PARTY_CATEGORY_INSTANCE and _G.IsInGroup(_G.LE_PARTY_CATEGORY_INSTANCE) then
+        channel = "INSTANCE_CHAT"
+    elseif _G.IsInGroup and _G.IsInGroup() then
+        channel = "PARTY"
+    else
+        channel = "WHISPER"
+        local pName = _G.UnitName and _G.UnitName("player")
+        if type(pName) ~= "string" or pName == "" then
+            return false
+        end
+        target = pName
+    end
+
+    local pName = _G.UnitName and _G.UnitName("player") or "Player"
+    local realm = (_G.GetRealmName and _G.GetRealmName() or ""):gsub("[%s%-]+", "")
+    local dbmPrefix = (channel == "WHISPER") and "" or (pName .. "-" .. realm .. "\t")
+
+    if kind == "break" then
+        pcall(chatInfo.SendAddonMessage, "BigWigs", "P^Break^" .. tostring(sec), channel, target)
+        pcall(chatInfo.SendAddonMessage, "D5", format("%s1\tBT\t%d", dbmPrefix, sec), channel, target)
+    else
+        local mapID = 0
+        if _G.GetInstanceInfo then
+            local okI, _, _, _, _, _, _, _, instID = pcall(_G.GetInstanceInfo)
+            if okI and type(instID) == "number" then
+                mapID = instID
+            end
+        end
+        pcall(chatInfo.SendAddonMessage, "BigWigs", "P^Pull^" .. tostring(sec), channel, target)
+        pcall(chatInfo.SendAddonMessage, "D5", format("%s1\tPT\t%d\t%d", dbmPrefix, sec, mapID), channel, target)
+    end
+    return true
+end
+
+function XMB:StartBreak(minutes)
+    local mins = tonumber(minutes)
+    if not mins then
+        mins = 5
+    end
+    if mins < 0 then
+        mins = 0
+    elseif mins > 60 then
+        mins = 60
+    end
+    local sec = floor(mins * 60 + 0.5)
+    self:BroadcastTimer("break", sec)
+    if sec == 0 then
+        self:Print("Break timer cancelled.")
+    else
+        self:Print(format("Break timer started (%dm, synced to BigWigs/DBM).", mins))
     end
 end
 
@@ -2035,6 +2141,19 @@ function XMB:Layout()
             end
         end
 
+        if self.breakBtn then
+            local showBreak = (pull5 or pull10 or pull20) and true or false
+            self.breakBtn:SetShown(showBreak)
+            if showBreak then
+                if placed then
+                    x = x + GAP
+                end
+                self:PlaceHeader(self.breakBtn, x, BTN)
+                x = x + RC_W
+                placed = true
+            end
+        end
+
         self.ready:SetShown(db.showReady and true or false)
         if db.showReady then
             if placed then
@@ -2676,15 +2795,34 @@ function XMB:CreateUI()
         end
         if not btn.xmbPermHooked then
             btn:HookScript("PostClick", function(_, button, down)
-                if not down and button == "LeftButton" then
-                    XMB:NotifyGroupActionRequirement("Pull timers in a raid")
+                if not down then
+                    if button == "LeftButton" then
+                        XMB:NotifyGroupActionRequirement("Pull timers in a raid")
+                        XMB:BroadcastTimer("pull", sec)
+                    elseif button == "RightButton" then
+                        XMB:BroadcastTimer("pull", 0)
+                    end
                 end
             end)
             btn.xmbPermHooked = true
         end
-        CF.BindHover(btn, "Pull in " .. sec .. " seconds", "Left-click starts a countdown. Right-click cancels.")
+        CF.BindHover(btn, "Pull in " .. sec .. " seconds", "Left-click starts a countdown (synced to BigWigs/DBM). Right-click cancels.")
         self.pulls[#self.pulls + 1] = btn
     end
+
+    local brk = CF.MakeButton(host, "XiusMB_Break", nil, RC_W)
+    brk:SetFrameLevel(headerLevel)
+    CF.AddLabel(brk, "BRK", COLOR.text)
+    brk:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    brk:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then
+            XMB:StartBreak(0)
+        else
+            XMB:StartBreak(5)
+        end
+    end)
+    CF.BindHover(brk, "Break timer (5m)", "Left-click starts a 5-minute break timer (BigWigs/DBM). Right-click cancels. Use /xmarks break <min> for custom duration.")
+    self.breakBtn = brk
 
     local ready = CF.MakeButton(host, "XiusMB_Ready", "SecureActionButtonTemplate", RC_W)
     ready:SetFrameLevel(headerLevel)
@@ -2868,11 +3006,11 @@ function XMB:CreateUI()
             btn.xmbWorldMarker = marker
             CF.ArmMacro(
                 btn,
-                "/wm " .. marker,
-                clearOnRight and ("/cwm " .. marker) or nil
+                CF.WorldMarkerMacro(marker, false),
+                clearOnRight and CF.WorldMarkerMacro(marker, true) or nil
             )
         else
-            CF.ArmMacro(btn, "/cwm all")
+            CF.ArmMacro(btn, CF.WorldMarkerMacro(0, true))
         end
     end
     local function ArmWorldMarker(btn, marker, clearOnRight)

@@ -22,7 +22,7 @@ local match = string.match
 -- so the bar never disables itself silently.
 XMB.ADDON = ADDON
 XMB.TITLE = "Xius Marks Bar"
-XMB.VERSION = "1.11.0"
+XMB.VERSION = "1.11.1"
 XMB.DB_VERSION = 1
 
 -- Lua 5.1 packing tables (shared across files; keep file-scope locals well under 140).
@@ -87,7 +87,10 @@ function XMB:CombatLocked()
         return false
     end
     local ok, locked = pcall(InCombatLockdown)
-    return ok and locked == true
+    if not ok or IsSecret(locked) then
+        return true
+    end
+    return locked == true
 end
 
 ns.State.combatQueue = ns.State.combatQueue or { order = {}, fns = {}, seq = 0 }
@@ -217,12 +220,12 @@ ns.Data.WORLD_NAMES = {
 }
 XMB.WORLD_NAMES = ns.Data.WORLD_NAMES
 
--- Shared left-to-right order for target-mark and world-marker bars (Skull → Star).
+-- Shared left-to-right order for target-mark and world-marker bars (Skull â†’ Star).
 -- Values are raid-targeting icon indices (UI-RaidTargetingIcon_N). Clear stays last in layout.
 ns.Data.MARK_BAR_ORDER = { 8, 7, 6, 5, 4, 3, 2, 1 }
 XMB.MARK_BAR_ORDER = ns.Data.MARK_BAR_ORDER
 
--- Map raid icon index → world marker index (/wm N) from WORLD_ICON so both bars share MARK_BAR_ORDER.
+-- Map raid icon index â†’ world marker index (/wm N) from WORLD_ICON so both bars share MARK_BAR_ORDER.
 ns.Data.WORLD_MARK_BY_ICON = {}
 for wm = 1, 8 do
     local icon = XMB.WORLD_ICON[wm]
@@ -232,7 +235,7 @@ for wm = 1, 8 do
 end
 XMB.WORLD_MARK_BY_ICON = ns.Data.WORLD_MARK_BY_ICON
 
--- Ping types. Numbers match /ping (1 Attack … 6 Threat); Quick has no type id.
+-- Ping types. Numbers match /ping (1 Attack â€¦ 6 Threat); Quick has no type id.
 -- Bar buttons enter click-to-place mode; key bindings fire /ping [@cursor] immediately.
 ns.Data.PING_TYPES = {
     {
@@ -748,8 +751,13 @@ function XMB:HandleSlash(msg)
         end
         self:SetDBValue("scale", val)
         self:Print(format("Scale set to %d%%.", floor(val * 100 + 0.5)))
+    elseif cmd == "break" then
+        local mins = tonumber(arg)
+        if self.StartBreak then
+            self:StartBreak(mins or 5)
+        end
     elseif cmd == "help" then
-        self:Print("Commands: /xmarks (options), /xmarks show, /xmarks reset, /xmarks lock, /xmarks unlock, /xmarks scale 60-160, /xmarks collapse")
+        self:Print("Commands: /xmarks (options), /xmarks show, /xmarks reset, /xmarks lock, /xmarks unlock, /xmarks scale 60-160, /xmarks break [min], /xmarks collapse")
     else
         self:OpenOptions()
     end

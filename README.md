@@ -12,7 +12,7 @@ Settings live inside **Xius Core**. Open them with `/xmarks` or from the `/xius`
 
 - **Target mark bar** — One-click Skull through Star marks plus clear, with per-icon show/hide
 - **World marker bar** — Ground flare markers and clear-world controls from the flag button
-- **Radial flywheels** — Cursor-centered wheels for target marks and world markers (Shift + double-click by default; keybinds work in combat)
+- **Radial flywheels** — Cursor-centered wheels for target marks and world markers (off by default; settings can require Shift, Alt, or Ctrl plus double-click; keybinds work in combat)
 - **Pull timers** — Built-in 5 / 10 / 20 second countdown buttons with cancel-on-reclick
 - **Ready check** — Quick ready-check control on the bar
 - **Login row** — Opens target marks by default; settings can start on world markers, pings, or collapsed

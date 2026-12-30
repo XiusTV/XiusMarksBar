@@ -2455,7 +2455,7 @@ end
 -- No TooltipDataProcessor / SetHyperlink paths in this addon.
 if type(hooksecurefunc) == "function" and type(FW.OnUnitButtonClick) == "function" then
     if type(SecureUnitButton_OnClick) == "function" then
-        pcall(hooksecurefunc, "SecureUnitButton_OnClick", FW.OnUnitButtonClick)
+        pcall(hooksecurefunc, _G, "SecureUnitButton_OnClick", FW.OnUnitButtonClick)
     end
     if type(SecureUnitButtonMixin) == "table" and type(SecureUnitButtonMixin.OnClick) == "function" then
         pcall(hooksecurefunc, SecureUnitButtonMixin, "OnClick", FW.OnUnitButtonClick)

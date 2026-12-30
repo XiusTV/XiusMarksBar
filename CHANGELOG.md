@@ -2,6 +2,15 @@
 
 All notable changes to Xius Marks Bar are documented in this file.
 
+## 1.11.1
+
+### Added
+- Break timer button/command alongside pull countdown with BigWigs (P^Pull^ / P^Break^) and DBM (D5 PT / BT) addon comm broadcasts, guarded by C_ChatInfo.InChatMessagingLockdown(). 
+
+### Changed
+- Non-toggling target marker macros (/tm !N) and localized slash macro globals for target, world, clear, and ping markers.
+
+
 ## 1.11.0
 
 ### Added
@@ -112,7 +121,7 @@ All notable changes to Xius Marks Bar are documented in this file.
 
 ### Added
 - Settings page uses three sub-tabs in Xius Core: General, Marks & Wheels, and Timers & Checks.
-- Each target mark (1–8), each world marker (1–8), and both Clear buttons can be shown or hidden on their own.
+- Each target mark (1â€“8), each world marker (1â€“8), and both Clear buttons can be shown or hidden on their own.
 - Xius Core mover registration for the Marks Bar unlock flow.
 - Profile sync keeps `XMB.db`, `XiusMarksBarDB`, and `XiusUIDB.marks` on the same table when Xius Core switches profiles.
 - Queued visibility updates so group and leader rules refresh without extra work every frame.
@@ -158,7 +167,7 @@ All notable changes to Xius Marks Bar are documented in this file.
 ### Added
 - Radial mark wheel. Double-click a unit, nameplate, or unit frame to mark a target. Double-click the ground to place world markers. Double-click is outside combat. The same wheels open from key bindings during combat.
 - Key bindings for every target mark, world marker, both clear buttons, and both wheels. Set them on the addon options page or under Options, Keybindings, AddOns. Every bind starts blank.
-- Retail support alongside Forever. The addon loads on modern World of Warcraft (interface 120000–120107), World of Warcraft Forever (16000–16001), and Camelot.
+- Retail support alongside Forever. The addon loads on modern World of Warcraft (interface 120000â€“120107), World of Warcraft Forever (16000â€“16001), and Camelot.
 - The star and the flag can each be hidden. The 5, 10, and 20 second countdowns can each be turned off on their own.
 - Addon-list icon.
 
