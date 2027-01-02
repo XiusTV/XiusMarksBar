@@ -398,18 +398,6 @@ Lib:RegisterModule({
             XMB:ResetToDefaults()
         end
     end,
-    onUnlock = function(unlocked)
-        if XMB.SetLocked then
-            XMB:SetLocked(not unlocked)
-        elseif XMB.SetDBValue then
-            XMB:SetDBValue("isLocked", not unlocked)
-        end
-    end,
-    onUnlockFrames = function()
-        if XMB.UnlockFrames then
-            XMB:UnlockFrames()
-        end
-    end,
     buildContent = function(host, api, spec, tabId)
         local subTab = tabId or (spec and spec.activeSubTab) or "general"
         if subTab == "marks" then

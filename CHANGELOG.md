@@ -2,6 +2,11 @@
 
 All notable changes to Xius Marks Bar are documented in this file.
 
+## 1.11.2 (2027-01-02)
+
+- Added live XiusCore 3-theme card chrome (`PaintCardChrome` / `ApplyCardChrome`) across `Core.lua` and `Config.lua`.
+- Streamlined `Libs/SettingsGlue.lua` to delegate shared styling directly to XiusCore.
+
 ## 1.11.1
 
 ### Added

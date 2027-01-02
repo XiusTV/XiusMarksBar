@@ -440,13 +440,14 @@ end
 -- points the saved-variable name at that table. The saved file loads later
 -- and splits them. Join them again so a profile switch changes this bar.
 local function AdoptCoreDB()
-    if type(XiusUIDB) ~= "table" then
+    local uiDB = _G.XiusUIDB
+    if type(uiDB) ~= "table" then
         return
     end
-    local profile = XiusUIDB.marks
+    local profile = uiDB.marks
     if type(profile) ~= "table" then
         profile = {}
-        XiusUIDB.marks = profile
+        uiDB.marks = profile
     end
     local saved = XiusMarksBarDB
     if type(saved) ~= "table" then
@@ -576,8 +577,9 @@ function XMB:InitDB()
     if not isTbl then
         saved = {}
         XiusMarksBarDB = saved
-        if type(XiusUIDB) == "table" then
-            XiusUIDB.marks = saved
+        local uiDB = _G.XiusUIDB
+        if type(uiDB) == "table" then
+            uiDB.marks = saved
         end
     end
     self.db = saved
@@ -586,12 +588,13 @@ end
 
 -- Ensures XiusCore profile switches keep XMB.db, XiusMarksBarDB, and XiusUIDB.marks unified.
 function XMB:SyncProfileDB()
-    if type(XiusUIDB) == "table" and type(XiusUIDB.marks) == "table" then
-        if self.db ~= XiusUIDB.marks then
-            self.db = XiusUIDB.marks
+    local uiDB = _G.XiusUIDB
+    if type(uiDB) == "table" and type(uiDB.marks) == "table" then
+        if self.db ~= uiDB.marks then
+            self.db = uiDB.marks
         end
-        if XiusMarksBarDB ~= XiusUIDB.marks then
-            XiusMarksBarDB = XiusUIDB.marks
+        if XiusMarksBarDB ~= uiDB.marks then
+            XiusMarksBarDB = uiDB.marks
         end
     end
     if type(self.db) == "table" then

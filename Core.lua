@@ -180,11 +180,19 @@ function CF.FrameShown(frame)
     return shown == true
 end
 
-function CF.ApplyCardChrome(frame)
-    if not frame or frame.xmbChrome then
+local xmbChromeFrames = setmetatable({}, { __mode = "k" })
+local xmbThemeBound = false
+
+local function PaintCardChrome(frame)
+    if not frame then
         return
     end
-    local ui = _G.XiusCore and _G.XiusCore.UI
+    local core = _G.XiusCore
+    if frame.SetBackdrop and type(core) == "table" and type(core.ApplyPanelBackdrop) == "function" then
+        core:ApplyPanelBackdrop(frame, "hud")
+        return
+    end
+    local ui = core and core.UI
     if frame.SetBackdrop and ui and ui.ApplyHudBackdrop then
         ui.ApplyHudBackdrop(frame, 10, COLOR.cardBg[4])
     elseif frame.SetBackdrop then
@@ -197,13 +205,32 @@ function CF.ApplyCardChrome(frame)
         })
         pcall(frame.SetBackdropColor, frame, COLOR.cardBg[1], COLOR.cardBg[2], COLOR.cardBg[3], COLOR.cardBg[4])
         pcall(frame.SetBackdropBorderColor, frame, 0.86, 0.72, 0.34, 0.95)
-    else
+    elseif not frame.xmbChrome then
         local bg = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
         bg:SetAllPoints()
         bg:SetColorTexture(COLOR.cardBg[1], COLOR.cardBg[2], COLOR.cardBg[3], COLOR.cardBg[4])
         CF.MakeEdges(frame, "BORDER", COLOR.cardEdge[1], COLOR.cardEdge[2], COLOR.cardEdge[3], COLOR.cardEdge[4], false)
     end
+end
+
+function CF.ApplyCardChrome(frame)
+    if not frame then
+        return
+    end
+    xmbChromeFrames[frame] = true
+    PaintCardChrome(frame)
     frame.xmbChrome = true
+    if not xmbThemeBound then
+        local core = _G.XiusCore
+        if type(core) == "table" and type(core.RegisterThemeCallback) == "function" then
+            xmbThemeBound = true
+            core:RegisterThemeCallback("XiusMarksBar_Chrome", function()
+                for f in pairs(xmbChromeFrames) do
+                    PaintCardChrome(f)
+                end
+            end)
+        end
+    end
 end
 
 function CF.SetFont(fs, size)
@@ -892,7 +919,7 @@ local function ApplyCircleMask(btn, tex)
         return false
     end
     local okMask, mask = pcall(btn.CreateMaskTexture, btn)
-    if okMask and mask and mask.SetTexture then
+    if okMask and type(mask) == "table" and mask.SetTexture then
         mask:SetAllPoints(tex)
         mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
         pcall(tex.AddMaskTexture, tex, mask)
@@ -2637,6 +2664,7 @@ function XMB:StopMove()
     if not self.host or not self.moving then
         return
     end
+    if _G.XiusCore.Mover:Defer("MarksStop", function() self:StopMove() end) then return end
     self.moving = false
     local host = self.host
     pcall(host.StopMovingOrSizing, host)
@@ -3176,12 +3204,7 @@ function XMB:CreateUI()
 
     local core = _G.XiusCore
     if core and type(core.RegisterMover) == "function" then
-        core:RegisterMover("Marks", host, "Marks Bar", function(unlocked)
-            XMB:SetLocked(not unlocked)
-            if not CF.CombatLocked() then
-                host:EnableMouse(true)
-            end
-        end, function()
+        core:RegisterMover("Marks", host, "Marks Bar", nil, function()
             XMB:ResetPosition()
         end, function(frame, point, relativePoint, x, y)
             XMB:OnMoverSaved(frame, point, relativePoint, x, y)
@@ -3298,6 +3321,7 @@ end
 eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 local useCoreCombat = _G.XiusCore and _G.XiusCore.RegisterCallback
 if useCoreCombat then
     _G.XiusCore:RegisterCallback("XIUS_COMBAT_ENTER", CF, CF.OnCombatEnter)
@@ -3330,6 +3354,10 @@ eventFrame:SetScript("OnEvent", function(_, event, name)
         XMB:InitDB()
         if CF.CreateBar() == "ready" then
             XMB:Print(LOADED_TEXT)
+        end
+    elseif event == "ZONE_CHANGED_NEW_AREA" then
+        if not (InCombatLockdown and InCombatLockdown()) then
+            XMB:ApplyVisibility()
         end
     elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" or event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
         if not XMB.host or not XMB.uiReady then
